@@ -269,6 +269,9 @@ public class AiProResponder extends DeepSeekAiResponder {
         long now = System.currentTimeMillis();
         List<MemoryRetriever.Retrieved> retrieved = retriever.retrieve(
                 query, tags, config.aiPro, indexManager.get(), now);
+        if (retrieved.isEmpty() && asksAboutMemory(mergedMessages)) {
+            retrieved = retriever.important(indexManager.get(), 3);
+        }
         if (retrieved.isEmpty()) {
             return result;
         }
@@ -350,6 +353,28 @@ public class AiProResponder extends DeepSeekAiResponder {
             }
         }
         return builder.toString();
+    }
+
+    private static boolean asksAboutMemory(List<String> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return false;
+        }
+        String[] markers = {
+                "记得", "还记得", "之前", "以前", "上次", "说过",
+                "记忆", "认识我", "忘了", "忘了没"
+        };
+        for (String message : messages) {
+            if (message == null) {
+                continue;
+            }
+            String value = message.toLowerCase(Locale.ROOT);
+            for (String marker : markers) {
+                if (value.contains(marker)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private Set<String> queryTags(String query) {

@@ -95,6 +95,40 @@ public final class MemoryRetriever {
         return result;
     }
 
+    /**
+     * 记忆提问（“还记得/之前/上次”等）没有词面命中时的兜底：
+     * 取少量高重要度、较新的活跃记忆，避免 AI 完全看不到长期记忆。
+     */
+    public List<Retrieved> important(MemoryIndex index, int limit) {
+        if (index == null || limit <= 0) {
+            return Collections.emptyList();
+        }
+        List<MemoryIndex.IndexedMemory> all =
+                new ArrayList<>(index.all());
+        all.sort((left, right) -> {
+            int byImportance = Double.compare(
+                    right.memory.importance, left.memory.importance);
+            if (byImportance != 0) {
+                return byImportance;
+            }
+            return Long.compare(
+                    right.memory.updatedAt, left.memory.updatedAt);
+        });
+        List<Retrieved> result = new ArrayList<>();
+        for (MemoryIndex.IndexedMemory item : all) {
+            if (result.size() >= limit) {
+                break;
+            }
+            if (item.memory.content == null
+                    || item.memory.content.trim().isEmpty()) {
+                continue;
+            }
+            result.add(new Retrieved(item.memory,
+                    item.memory.importance));
+        }
+        return result;
+    }
+
     private void collect(List<Retrieved> out,
                          MemoryLayer layer,
                          int topK,

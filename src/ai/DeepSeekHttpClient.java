@@ -77,6 +77,14 @@ public class DeepSeekHttpClient implements DeepSeekClient {
         return request(messages, 200, false, false);
     }
 
+    @Override
+    public String chatCompletionWithoutJsonFormat(List<AiMessage> messages,
+                                                  int maxTokens,
+                                                  boolean thinking)
+            throws Exception {
+        return request(messages, maxTokens, thinking, false).content;
+    }
+
     private DeepSeekResult request(List<AiMessage> messages,
                                    int maxTokens,
                                    boolean thinkingEnabled,

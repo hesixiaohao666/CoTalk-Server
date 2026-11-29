@@ -72,6 +72,19 @@ public final class MemoryExtractor {
         return result;
     }
 
+    /**
+     * 判断抽取响应是否是包含 memories 数组的有效 JSON。
+     * 空响应或纯文本不能被当作“没有记忆”而推进处理游标。
+     */
+    public boolean isStructuredResponse(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return false;
+        }
+        JsonObject object = JsonUtil.parseObject(stripCodeFence(raw.trim()));
+        return object != null && object.has("memories")
+                && object.get("memories").isJsonArray();
+    }
+
     public List<Extracted> parse(String raw) {
         List<Extracted> result = new ArrayList<>();
         if (raw == null || raw.trim().isEmpty()) {

@@ -55,4 +55,15 @@ public interface DeepSeekClient {
             throws Exception {
         return chatCompletionResult(messages, 200, false);
     }
+
+    /**
+     * 结构化抽取的空响应重试：不设置 response_format，
+     * 但仍由提示词要求返回 JSON。
+     */
+    default String chatCompletionWithoutJsonFormat(List<AiMessage> messages,
+                                                   int maxTokens,
+                                                   boolean thinking)
+            throws Exception {
+        return chatCompletion(messages, maxTokens, thinking);
+    }
 }

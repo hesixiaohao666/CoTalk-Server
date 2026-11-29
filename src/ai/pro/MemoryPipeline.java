@@ -256,10 +256,20 @@ public class MemoryPipeline {
             }
 
             List<AiMessage> request = extractor.buildMessages(windowMessages);
+            int extractMaxTokens = config.getInt(
+                    "ai.pro.extract.maxTokens");
             String raw = client.chatCompletion(
-                    request,
-                    config.getInt("ai.pro.extract.maxTokens"),
-                    false);
+                    request, extractMaxTokens, false);
+            if (raw == null || raw.strip().isEmpty()) {
+                sink.reportError("AI 记忆抽取首次空响应，"
+                        + "改用无 JSON 模式重试");
+                raw = client.chatCompletionWithoutJsonFormat(
+                        request, extractMaxTokens, false);
+            }
+            if (!extractor.isStructuredResponse(raw)) {
+                throw new IllegalStateException(
+                        "AI 记忆抽取未返回有效 JSON");
+            }
             List<MemoryExtractor.Extracted> candidates =
                     extractor.parse(raw);
             extractedCount = candidates.size();
