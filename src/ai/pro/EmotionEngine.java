@@ -167,8 +167,8 @@ public class EmotionEngine {
     }
 
     public synchronized String statusText() {
-        return "心情：" + state.mood + "，情绪强度："
-                + String.format(Locale.ROOT, "%.2f", state.intensity);
+        return state.mood + "（强度 "
+                + String.format(Locale.ROOT, "%.2f", state.intensity) + "）";
     }
 
     public synchronized EmotionState getState() {

@@ -506,9 +506,7 @@ public class CoTalkServer extends JFrame {
             updateMembers(runtime.getMembers());
             stopButton.setEnabled(true);
 
-            appendLog("服务已启动，端口 " + config.port
-                    + "，房间：" + runtime.getRoom().name);
-            appendLog("数据库：" + config.dbPath);
+            // ServerRuntime 已统一记录启动版本、端口、房间与数据库，避免重复日志。
         } catch (Exception e) {
             if (runtime != null) {
                 runtime.stop();
