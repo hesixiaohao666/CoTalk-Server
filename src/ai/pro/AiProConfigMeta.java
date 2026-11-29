@@ -147,6 +147,9 @@ public final class AiProConfigMeta {
                 GROUP_EMOTION, 0.0, 1.0, "", "");
         decimal("emotion.promptMaxIntensity", "提示词情绪强度上限",
                 GROUP_EMOTION, 0.0, 1.0, "", "");
+        decimal("emotion.expressionStrength", "情绪表达强度",
+                GROUP_EMOTION, 0.0, 1.0, "",
+                "默认 0.65，控制情绪对措辞与语气的实际影响");
         list("emotion.lexicon.positive", "积极情绪词", GROUP_EMOTION,
                 "逗号分隔");
         list("emotion.lexicon.negative", "消极情绪词", GROUP_EMOTION,

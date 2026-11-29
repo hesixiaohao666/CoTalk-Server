@@ -92,6 +92,20 @@ public class MemoryPipeline {
                           MemoryIndexManager indexManager,
                           EmotionEngine emotionEngine,
                           AiTodoService todoService) {
+        this(database, messageService, client, config, sink,
+                store, indexManager, emotionEngine, todoService, "");
+    }
+
+    public MemoryPipeline(Database database,
+                          MessageService messageService,
+                          DeepSeekClient client,
+                          AiProConfig config,
+                          AiReplySink sink,
+                          MemoryStore store,
+                          MemoryIndexManager indexManager,
+                          EmotionEngine emotionEngine,
+                          AiTodoService todoService,
+                          String aiName) {
         this.messageService = messageService;
         this.client = client;
         this.config = config;
@@ -100,7 +114,7 @@ public class MemoryPipeline {
         this.indexManager = indexManager;
         this.emotionEngine = emotionEngine;
         this.todoService = todoService;
-        this.extractor = new MemoryExtractor(config);
+        this.extractor = new MemoryExtractor(config, aiName);
         this.consolidator = new MemoryConsolidator(store, config, sink);
     }
 

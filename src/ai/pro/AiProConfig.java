@@ -96,6 +96,7 @@ public final class AiProConfig {
         put("ai.pro.emotion.aiWeight", "0.5");
         put("ai.pro.emotion.memoryBaselineWeight", "0.2");
         put("ai.pro.emotion.promptMaxIntensity", "0.6");
+        put("ai.pro.emotion.expressionStrength", "0.65");
         put("ai.pro.emotion.lexicon.positive",
                 "开心,高兴,喜欢,谢谢,太好了,哈哈");
         put("ai.pro.emotion.lexicon.negative",
@@ -304,6 +305,7 @@ public final class AiProConfig {
         requireDouble("ai.pro.emotion.aiWeight", 0.0, 1.0);
         requireDouble("ai.pro.emotion.memoryBaselineWeight", 0.0, 1.0);
         requireDouble("ai.pro.emotion.promptMaxIntensity", 0.0, 1.0);
+        requireDouble("ai.pro.emotion.expressionStrength", 0.0, 1.0);
 
         requireInt("ai.pro.emoji.maxConsecutive", 1, 3);
         requireInt("ai.pro.emoji.libraryMax", 1, 10000);

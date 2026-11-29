@@ -78,7 +78,8 @@ public class DeepSeekAiResponder implements AiResponder {
                 Math.min(AiReplyParser.DEFAULT_MAX_CONSECUTIVE_EMOJI,
                         configuredEmoji));
         List<String> configuredMentions = splitMentions(config.aiMentions);
-        this.directMentions = directMentions(configuredMentions);
+        this.directMentions = directMentions(
+                configuredMentions, config.aiName);
         this.keywords = keywords(
                 config.aiName, config.aiKeywords, configuredMentions);
     }
@@ -738,15 +739,31 @@ public class DeepSeekAiResponder implements AiResponder {
         return false;
     }
 
-    private static List<String> directMentions(List<String> configured) {
+    private static List<String> directMentions(List<String> configured,
+                                               String aiName) {
         List<String> result = new ArrayList<>();
         for (String mention : configured) {
-            if (mention.startsWith("@") && mention.length() > 1
-                    && !result.contains(mention)) {
-                result.add(mention);
+            if (mention.startsWith("@") && mention.length() > 1) {
+                addMention(result, mention);
             }
         }
+        if (aiName != null && !aiName.trim().isEmpty()) {
+            addMention(result, "@" + aiName.trim());
+        }
         return result;
+    }
+
+    private static void addMention(List<String> target, String mention) {
+        String value = mention == null ? "" : mention.trim();
+        if (value.length() <= 1) {
+            return;
+        }
+        for (String existing : target) {
+            if (existing.equalsIgnoreCase(value)) {
+                return;
+            }
+        }
+        target.add(value);
     }
 
     private static List<String> keywords(String aiName,

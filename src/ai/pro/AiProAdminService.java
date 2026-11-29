@@ -244,6 +244,14 @@ public class AiProAdminService {
                 System.currentTimeMillis());
     }
 
+    public void resetCustomPrompt(String operator) throws Exception {
+        String defaultPrompt = AiProPrompts.defaultCore(
+                config.aiName,
+                config.aiPromptCustom,
+                config.aiPro.ownerNames()).custom;
+        updateCustomPrompt(defaultPrompt, operator);
+    }
+
     public List<AiTodo> listTodos(int limit) throws Exception {
         return todoStore.listAll(limit);
     }

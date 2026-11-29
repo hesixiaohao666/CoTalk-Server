@@ -2,11 +2,14 @@ package server;
 
 import ai.pro.AiProAdminService;
 import ai.pro.AiTodo;
+import ai.pro.CoreMemory;
 import ai.pro.Memory;
 import ai.pro.MemoryLayer;
 import model.Member;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +22,7 @@ import java.util.function.Consumer;
 public final class HeadlessCommandProcessor {
 
     private static final String OPERATOR = "admin-headless";
+    private static final int MAX_CORE_PROMPT_CHARS = 4000;
 
     private final ServerRuntime runtime;
     private final Path configPath;
@@ -199,6 +203,10 @@ public final class HeadlessCommandProcessor {
         log("  ai todo defer <id> <timestamp>");
         log("  ai emotion [reset]");
         log("  ai search status|reset");
+        log("  ai prompt                    查看核心提示词");
+        log("  ai prompt set <文本>         修改核心提示词，支持 \\n 换行");
+        log("  ai prompt file <路径>        从 UTF-8 文件导入核心提示词");
+        log("  ai prompt reset              恢复默认核心提示词");
         log("  config list ai                查看基础 AI 配置");
         log("  config list aipro             查看 AI 高级配置");
         log("删除记忆和清空记忆需要再次输入 yes 确认。");
@@ -600,11 +608,14 @@ public final class HeadlessCommandProcessor {
             case "emotion":
                 emotion(admin, parts.length > 1 ? parts[1] : "");
                 return;
+            case "prompt":
+                prompt(admin, parts);
+                return;
             default:
                 String suggestion = suggest(sub,
                         "stats", "memories", "memory", "emojis", "emoji",
                         "clear", "export", "import", "todos", "todo",
-                        "emotion", "search");
+                        "emotion", "search", "prompt");
                 log("未知 AI 命令：" + sub
                         + (suggestion == null ? "" : "，是否想输入 ai "
                         + suggestion));
@@ -892,6 +903,73 @@ public final class HeadlessCommandProcessor {
         } catch (Exception e) {
             log("读取情绪失败：" + e.getMessage());
         }
+    }
+
+    private void prompt(AiProAdminService admin, String[] parts) {
+        String action = parts.length > 1
+                ? parts[1].toLowerCase(Locale.ROOT) : "show";
+        String value = parts.length > 2 ? parts[2] : "";
+        try {
+            if (action.isEmpty() || "show".equals(action)) {
+                CoreMemory core = admin.coreMemory();
+                log("核心提示词：");
+                log(core.custom == null || core.custom.trim().isEmpty()
+                        ? "（空，使用系统默认语气）" : core.custom);
+                return;
+            }
+            if ("set".equals(action)) {
+                if (value.trim().isEmpty()) {
+                    log("用法：ai prompt set <文本>");
+                    return;
+                }
+                updateCorePrompt(admin, value.replace("\\n", "\n"));
+                return;
+            }
+            if ("file".equals(action)) {
+                String path = value.trim();
+                if (path.isEmpty()) {
+                    log("用法：ai prompt file <路径>");
+                    return;
+                }
+                Path file = Path.of(path);
+                if (!Files.isRegularFile(file)) {
+                    log("文件不存在或不是普通文件：" + path);
+                    return;
+                }
+                if (Files.size(file) > 64 * 1024L) {
+                    log("核心提示词文件不能超过 64KB");
+                    return;
+                }
+                updateCorePrompt(admin,
+                        Files.readString(file, StandardCharsets.UTF_8));
+                return;
+            }
+            if ("reset".equals(action)) {
+                admin.resetCustomPrompt(OPERATOR);
+                log("核心提示词已恢复默认，将在下一次回复生效。");
+                return;
+            }
+            log("用法：ai prompt [show] | ai prompt set <文本> | "
+                    + "ai prompt file <路径> | ai prompt reset");
+        } catch (Exception e) {
+            log("核心提示词操作失败：" + e.getMessage());
+        }
+    }
+
+    private void updateCorePrompt(AiProAdminService admin, String text)
+            throws Exception {
+        String content = text == null ? "" : text.trim();
+        if (content.isEmpty()) {
+            log("核心提示词不能为空");
+            return;
+        }
+        if (content.codePointCount(0, content.length())
+                > MAX_CORE_PROMPT_CHARS) {
+            log("核心提示词不能超过 " + MAX_CORE_PROMPT_CHARS + " 字符");
+            return;
+        }
+        admin.updateCustomPrompt(content, OPERATOR);
+        log("核心提示词已更新，将在下一次回复生效。");
     }
 
     private void search(String value) {

@@ -136,13 +136,34 @@ public class EmotionEngine {
         if (!enabled() || state.intensity < 0.05) {
             return "";
         }
-        double shown = Math.min(state.intensity,
+        double strength = clamp(config.getDouble(
+                "ai.pro.emotion.expressionStrength"));
+        double shown = Math.min(state.intensity * Math.max(0.2, strength),
                 config.getDouble("ai.pro.emotion.promptMaxIntensity"));
         return "【当前情绪】\n"
                 + "心情：" + state.mood + "；情绪强度："
                 + String.format(Locale.ROOT, "%.2f", shown) + "。\n"
-                + "表达要求：仅在措辞和语气上轻微体现，不得夸张、"
+                + "表达建议：" + expressionHint() + "\n"
+                + "表达要求：让情绪自然影响措辞、语气、标点和节奏，"
+                + "情绪越强表达越明显；保持群聊短句，不得夸张、"
                 + "不得改变身份、不得覆盖红线、不得影响 JSON 输出。";
+    }
+
+    private String expressionHint() {
+        if (state.valence > 0.25) {
+            return state.arousal > 0.5
+                    ? "语气轻快、有活力，可使用简短感叹或轻松口头禅。"
+                    : "语气温和、愉快，措辞柔和自然。";
+        }
+        if (state.valence < -0.25) {
+            return state.arousal > 0.5
+                    ? "语气明显不悦、直接，减少玩笑和热情词。"
+                    : "语气低落、克制，句子更短。";
+        }
+        if (state.arousal > 0.55) {
+            return "语气好奇、惊讶，可以追问细节。";
+        }
+        return "语气平静、自然，保持日常聊天节奏。";
     }
 
     public synchronized String statusText() {

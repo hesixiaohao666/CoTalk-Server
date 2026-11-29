@@ -109,7 +109,7 @@ public class AiProResponder extends DeepSeekAiResponder {
             this.pipeline = new MemoryPipeline(
                     database, messageService, client,
                     config.aiPro, sink, memoryStore, indexManager,
-                    emotionEngine, todoService);
+                    emotionEngine, todoService, config.aiName);
             this.pipeline.start();
         } else {
             this.memoryStore = null;
