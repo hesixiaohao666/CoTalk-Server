@@ -40,8 +40,6 @@ public class AiProResponder extends DeepSeekAiResponder {
     private final MessageService messageService;
     private static final Pattern EMOJI_TOKEN = Pattern.compile(
             "\\[\\[emoji:([A-Za-z0-9_-]+)]]");
-    private static final String MANDATORY_FALLBACK =
-            "我在，刚才没组织好回复，你再说一次？";
 
     public AiProResponder(ServerConfig config,
                           DeepSeekClient client,
@@ -419,7 +417,7 @@ public class AiProResponder extends DeepSeekAiResponder {
     protected void handleMandatoryFailure(String detail) {
         sink.reportError(detail + "，发送兜底回复");
         try {
-            sink.appendAiMessage(MANDATORY_FALLBACK);
+            sink.appendAiMessage(mandatoryFallbackText());
         } catch (Exception e) {
             sink.reportError("AI 兜底回复发送失败：" + e.getMessage());
         }

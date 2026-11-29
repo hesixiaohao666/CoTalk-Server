@@ -29,9 +29,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * TCP 服务端：连接管理、成员广播、消息广播与 AI 钩子。
@@ -66,7 +70,8 @@ public class ChatServer implements AiReplySink {
     private volatile Path configPath = ServerConfigStore.DEFAULT_PATH;
 
     private final Set<ClientHandler> handlers = ConcurrentHashMap.newKeySet();
-    private final ExecutorService clientPool = Executors.newCachedThreadPool();
+    private final ExecutorService clientPool;
+    private final AtomicInteger clientThreadIndex = new AtomicInteger();
     private final Map<String, PendingDisconnect> pendingDisconnects =
             new ConcurrentHashMap<>();
     private final ScheduledExecutorService pendingScheduler =
@@ -95,6 +100,19 @@ public class ChatServer implements AiReplySink {
         this.avatarService = avatarService;
         this.attachmentService = attachmentService;
         this.events = events;
+        int maxThreads = Math.max(8, config.maxClients + 8);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                maxThreads, maxThreads, 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(),
+                runnable -> {
+                    Thread thread = new Thread(runnable,
+                            "cotalk-client-"
+                                    + clientThreadIndex.incrementAndGet());
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        this.clientPool = pool;
     }
 
     public void setIdentityService(IdentityService identityService) {
@@ -509,7 +527,13 @@ public class ChatServer implements AiReplySink {
                         socket, this, roomService, connectionLogStore,
                         messageService, avatarService, attachmentService, config);
                 handlers.add(handler);
-                clientPool.execute(handler);
+                try {
+                    clientPool.execute(handler);
+                } catch (RejectedExecutionException e) {
+                    handlers.remove(handler);
+                    handler.close();
+                    events.onLog("连接线程池已停止，拒绝新连接");
+                }
             } catch (IOException e) {
                 if (running) {
                     events.onError("接受连接失败", e);
@@ -539,6 +563,11 @@ public class ChatServer implements AiReplySink {
         pendingScheduler.shutdownNow();
         pendingDisconnects.clear();
         clientPool.shutdownNow();
+        try {
+            clientPool.awaitTermination(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         if (aiResponder != null) {
             aiResponder.shutdown();
         }

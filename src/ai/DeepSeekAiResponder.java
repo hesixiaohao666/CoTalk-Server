@@ -24,6 +24,11 @@ import java.util.concurrent.TimeUnit;
 public class DeepSeekAiResponder implements AiResponder {
 
     private static final String MANDATORY_FALLBACK = "这个我暂时不能回答，换个话题吧。";
+    private static final String RECOVERY_SUFFIX =
+            "\n\n【本次自然语言恢复】\n"
+                    + "忽略上方关于 JSON 输出的要求。结合最近上下文，"
+                    + "直接回应用户最后一条消息，只输出一句自然语言，"
+                    + "不要 JSON、Markdown、推理或解释。";
     private static final int MAX_VISION_IMAGES = 2;
     private static final String SEARCH_INJECTION_PREFIX = "【联网搜索结果】";
     private static final String MEMORY_INJECTION_PREFIX = "【长期记忆参考";
@@ -55,6 +60,7 @@ public class DeepSeekAiResponder implements AiResponder {
     private boolean pendingMandatory;
     private boolean inFlight;
     private volatile boolean closed;
+    private volatile String lastTriggerPreview = "";
 
     public DeepSeekAiResponder(ServerConfig config,
                                DeepSeekClient client,
@@ -227,6 +233,7 @@ public class DeepSeekAiResponder implements AiResponder {
     private void respond(List<String> mergedMessages,
                          List<Message> context,
                          boolean mandatory) {
+        lastTriggerPreview = triggerTopic(mergedMessages);
         try {
             List<AiMessage> request = buildRequestMessages(
                     mergedMessages, context, mandatory);
@@ -260,7 +267,7 @@ public class DeepSeekAiResponder implements AiResponder {
                         if (result.isEmptyContent()) {
                             logEmpty("回退", result);
                             if (mandatory && recoverPlainReply(
-                                    mergedMessages)) {
+                                    activeRequest)) {
                                 return;
                             }
                             if (mandatory) {
@@ -271,7 +278,7 @@ public class DeepSeekAiResponder implements AiResponder {
                         }
                     } else {
                         if (mandatory && recoverPlainReply(
-                                mergedMessages)) {
+                                activeRequest)) {
                             return;
                         }
                         if (mandatory) {
@@ -341,27 +348,30 @@ public class DeepSeekAiResponder implements AiResponder {
      * JSON 模式连续空白时的最后恢复：改为自然语言请求并发送。
      * 只对 @/拍一拍等强制回复场景调用，避免普通插话产生意外回复。
      */
-    private boolean recoverPlainReply(List<String> mergedMessages) {
-        if (mergedMessages == null || mergedMessages.isEmpty()) {
-            return false;
-        }
-        StringBuilder text = new StringBuilder();
-        for (String message : mergedMessages) {
-            if (message == null || message.trim().isEmpty()) {
-                continue;
-            }
-            String value = message.trim();
-            if (value.length() > 1000) {
-                value = value.substring(0, 1000) + "…";
-            }
-            text.append(value).append('\n');
-        }
-        if (text.length() == 0) {
+    private boolean recoverPlainReply(List<AiMessage> originalRequest) {
+        if (originalRequest == null || originalRequest.isEmpty()) {
             return false;
         }
         List<AiMessage> request = new ArrayList<>();
-        request.add(new AiMessage("system", AiPrompts.PLAIN_RECOVERY_PROMPT));
-        request.add(new AiMessage("user", text.toString().trim()));
+        boolean hasSystem = false;
+        for (AiMessage message : originalRequest) {
+            if (message == null) {
+                continue;
+            }
+            if ("system".equals(message.role)) {
+                hasSystem = true;
+                request.add(new AiMessage("system",
+                        message.content + "\n\n"
+                                + AiPrompts.PLAIN_RECOVERY_PROMPT
+                                + RECOVERY_SUFFIX));
+            } else {
+                request.add(message);
+            }
+        }
+        if (!hasSystem) {
+            request.add(0, new AiMessage("system",
+                    AiPrompts.PLAIN_RECOVERY_PROMPT + RECOVERY_SUFFIX));
+        }
         boolean sent = false;
         try {
             DeepSeekResult result = client.chatCompletionRecovery(request);
@@ -484,11 +494,42 @@ public class DeepSeekAiResponder implements AiResponder {
     private void sendMandatoryFallback() {
         sink.reportError("AI 未按强制回复要求输出，使用兜底回复");
         try {
-            sink.appendAiMessage(MANDATORY_FALLBACK);
+            sink.appendAiMessage(mandatoryFallbackText());
         } catch (Exception e) {
             sink.reportError("AI 兜底回复发送失败：" + e.getMessage());
             sink.reportFailure(config.aiName + "暂时无法回复，请稍后再试");
         }
+    }
+
+    /**
+     * 兜底回复带上触发消息的短主题，避免与上下文完全无关的通用句。
+     */
+    protected String mandatoryFallbackText() {
+        String topic = lastTriggerPreview;
+        if (topic == null || topic.isEmpty()) {
+            return MANDATORY_FALLBACK;
+        }
+        return "你刚说的「" + topic + "」，我一时没接好，能再说具体一点吗？";
+    }
+
+    private static String triggerTopic(List<String> mergedMessages) {
+        if (mergedMessages == null || mergedMessages.isEmpty()) {
+            return "";
+        }
+        String value = "";
+        for (String message : mergedMessages) {
+            if (message != null && !message.trim().isEmpty()) {
+                value = message.trim();
+            }
+        }
+        int colon = value.lastIndexOf('：');
+        if (colon >= 0 && colon + 1 < value.length()) {
+            value = value.substring(colon + 1).trim();
+        }
+        if (value.length() > 24) {
+            value = value.substring(0, 24) + "…";
+        }
+        return value;
     }
 
     private void finishRequest() {

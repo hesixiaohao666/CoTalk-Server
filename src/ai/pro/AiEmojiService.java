@@ -22,6 +22,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
@@ -45,6 +46,7 @@ public class AiEmojiService {
                 thread.setDaemon(true);
                 return thread;
             });
+    private final Set<String> tagInFlight = ConcurrentHashMap.newKeySet();
     private volatile Set<String> allowedCandidateIds = Collections.emptySet();
 
     public AiEmojiService(AiEmojiStore store,
@@ -262,11 +264,20 @@ public class AiEmojiService {
                 emoji.tagUpdatedAt = now;
                 return;
             }
+            if (!tagInFlight.add(emoji.emojiId)) {
+                return;
+            }
             store.updateAiTags(emoji.emojiId, "[]", "pending", now);
             emoji.tagStatus = "pending";
             emoji.tagUpdatedAt = now;
-            tagWorker.execute(() -> generateTags(emoji));
+            try {
+                tagWorker.execute(() -> generateTags(emoji));
+            } catch (RuntimeException e) {
+                tagInFlight.remove(emoji.emojiId);
+                throw e;
+            }
         } catch (Exception e) {
+            tagInFlight.remove(emoji.emojiId);
             sink.reportError("AI 表情标签任务失败：" + e.getMessage());
         }
     }
@@ -286,6 +297,7 @@ public class AiEmojiService {
 
     public void shutdown() {
         tagWorker.shutdownNow();
+        tagInFlight.clear();
     }
 
     private void generateTags(AiEmoji emoji) {
@@ -326,6 +338,8 @@ public class AiEmojiService {
                 // 标签失败不影响表情本身
             }
             sink.reportError("AI 表情标签生成失败：" + e.getMessage());
+        } finally {
+            tagInFlight.remove(emoji.emojiId);
         }
     }
 

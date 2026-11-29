@@ -36,7 +36,7 @@ public class ServerSettingsDialog extends JDialog {
     private final JTextField heartbeatTimeoutField = new JTextField(10);
     private final JTextField reconnectGraceField = new JTextField(10);
     private final JTextField roomNameField = new JTextField(24);
-    private final JTextField announcementField = new JTextField(24);
+    private final JTextArea announcementField = textArea(3, 24);
     private final JTextField roomAvatarField = new JTextField(24);
     private final JButton browseRoomAvatarButton = new JButton("浏览…");
     private final JTextField dbPathField = new JTextField(24);
@@ -65,16 +65,16 @@ public class ServerSettingsDialog extends JDialog {
     private final JPasswordField apiKeyField = new JPasswordField(24);
     private final JCheckBox showApiKey = new JCheckBox("显示");
     private final JTextField aiModelField = new JTextField(20);
-    private final JTextField aiBaseUrlField = new JTextField(28);
+    private final JTextArea aiBaseUrlField = textArea(2, 28);
     private final JTextField aiNameField = new JTextField(16);
-    private final JTextField aiMentionsField = new JTextField(24);
-    private final JTextField aiKeywordsField = new JTextField(24);
+    private final JTextArea aiMentionsField = textArea(2, 24);
+    private final JTextArea aiKeywordsField = textArea(2, 24);
     private final JTextField aiKeywordChanceField = new JTextField(8);
     private final JTextField aiPeakChanceField = new JTextField(8);
     private final JTextField aiOffPeakChanceField = new JTextField(8);
     private final JTextField aiPeakTimezoneField = new JTextField(20);
-    private final JTextField aiPeakDaysField = new JTextField(16);
-    private final JTextField aiPeakPeriodsField = new JTextField(32);
+    private final JTextArea aiPeakDaysField = textArea(2, 18);
+    private final JTextArea aiPeakPeriodsField = textArea(2, 32);
     private final JTextField aiAvatarField = new JTextField(24);
     private final JButton browseAvatarButton = new JButton("浏览…");
     private final JTextField aiCooldownField = new JTextField(10);
@@ -186,7 +186,7 @@ public class ServerSettingsDialog extends JDialog {
         addRow(panel, row++, "连接密钥", keyRow, "客户端连接前需要输入");
 
         addRow(panel, row++, "房间名称", roomNameField, null);
-        addRow(panel, row++, "房间公告", announcementField, null);
+        addRow(panel, row++, "房间公告", scrollArea(announcementField), null);
 
         JPanel roomAvatarRow = new JPanel(new BorderLayout(6, 0));
         roomAvatarRow.setOpaque(false);
@@ -237,7 +237,7 @@ public class ServerSettingsDialog extends JDialog {
         apiRow.add(apiActions, BorderLayout.EAST);
         addRow(form, row++, "API Key", apiRow, "DeepSeek 服务端密钥");
         addRow(form, row++, "模型", aiModelField, null);
-        addRow(form, row++, "Base URL", aiBaseUrlField, null);
+        addRow(form, row++, "Base URL", scrollArea(aiBaseUrlField), null);
         addRow(form, row++, "AI 昵称", aiNameField, null);
 
         JPanel avatarRow = new JPanel(new BorderLayout(6, 0));
@@ -250,16 +250,18 @@ public class ServerSettingsDialog extends JDialog {
                 "关闭后只保留图片/表情的文字描述");
         addRow(form, row++, "读取系统消息", aiSystemMessagesCheck,
                 "加入/退出/撤回/拍一拍/广播等");
-        addRow(form, row++, "@ 触发词", aiMentionsField, "逗号分隔");
-        addRow(form, row++, "参与关键词", aiKeywordsField, "如：大肥鱼,鱼,AI");
+        addRow(form, row++, "@ 触发词", scrollArea(aiMentionsField),
+                "逗号分隔");
+        addRow(form, row++, "参与关键词", scrollArea(aiKeywordsField),
+                "如：大肥鱼,鱼,AI");
         addRow(form, row++, "关键词概率", aiKeywordChanceField, "0–100");
         addRow(form, row++, "峰时参与概率", aiPeakChanceField, "0–100");
         addRow(form, row++, "谷时参与概率", aiOffPeakChanceField, "0–100");
         addRow(form, row++, "峰时时区", aiPeakTimezoneField,
                 "IANA 时区，留空使用系统时区");
-        addRow(form, row++, "峰时日期", aiPeakDaysField,
+        addRow(form, row++, "峰时日期", scrollArea(aiPeakDaysField),
                 "例如 MON-FRI");
-        addRow(form, row++, "峰时时段", aiPeakPeriodsField,
+        addRow(form, row++, "峰时时段", scrollArea(aiPeakPeriodsField),
                 "例如 09:00-12:00,14:00-18:00");
         addRow(form, row++, "上下文条数", aiMaxContextField,
                 "基础上下文条数");
@@ -571,6 +573,22 @@ public class ServerSettingsDialog extends JDialog {
         return note;
     }
 
+    private static JTextArea textArea(int rows, int cols) {
+        JTextArea area = new JTextArea(rows, cols);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        return area;
+    }
+
+    private static JScrollPane scrollArea(JTextArea area) {
+        area.setBackground(Color.WHITE);
+        area.setBorder(new EmptyBorder(4, 8, 4, 8));
+        JScrollPane scroll = new JScrollPane(area);
+        scroll.setBorder(BorderFactory.createLineBorder(
+                new Color(0xB8B8B8), 1, true));
+        return scroll;
+    }
+
     private JTextField readOnlyField(String text) {
         JTextField field = new JTextField(text, 20);
         field.setEditable(false);
@@ -582,14 +600,11 @@ public class ServerSettingsDialog extends JDialog {
         JTextField[] fields = {
                 portField, maxClientsField, joinTimeoutField,
                 heartbeatTimeoutField, reconnectGraceField,
-                roomNameField, announcementField,
-                roomAvatarField, dbPathField, authKeyField,
+                roomNameField, roomAvatarField, dbPathField, authKeyField,
                 adminKeyField,
-                apiKeyField, aiModelField, aiBaseUrlField, aiNameField,
-                aiMentionsField, aiKeywordsField, aiKeywordChanceField,
-                aiPeakChanceField,
+                apiKeyField, aiModelField, aiNameField,
+                aiKeywordChanceField, aiPeakChanceField,
                 aiOffPeakChanceField, aiPeakTimezoneField,
-                aiPeakDaysField, aiPeakPeriodsField,
                 aiAvatarField, aiCooldownField,
                 aiMaxContextField, aiTimeoutField, aiMaxTokensField,
                 aiMessageMaxCharsField, aiMaxMessagesField, aiReplyDelayField
@@ -932,6 +947,11 @@ public class ServerSettingsDialog extends JDialog {
     }
 
     private static String text(JTextField field) {
+        String value = field.getText();
+        return value == null ? "" : value.trim();
+    }
+
+    private static String text(JTextArea field) {
         String value = field.getText();
         return value == null ? "" : value.trim();
     }
