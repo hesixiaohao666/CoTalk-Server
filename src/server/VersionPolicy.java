@@ -1,7 +1,7 @@
 package server;
 
 /**
- * v0.4.0 协议与客户端版本策略。客户端版本区间以客户端 versionCode 为准。
+ * v0.4.2 协议与客户端版本策略。客户端版本区间以客户端 versionCode 为准。
  */
 public final class VersionPolicy {
 
