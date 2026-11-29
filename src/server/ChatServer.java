@@ -556,11 +556,26 @@ public class ChatServer implements AiReplySink {
         }
         serverSocket = null;
 
+        Thread accept = acceptThread;
+        acceptThread = null;
+        if (accept != null) {
+            try {
+                accept.join(2000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
         for (ClientHandler handler : new ArrayList<>(handlers)) {
             handler.close();
         }
         handlers.clear();
         pendingScheduler.shutdownNow();
+        try {
+            pendingScheduler.awaitTermination(1, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         pendingDisconnects.clear();
         clientPool.shutdownNow();
         try {
