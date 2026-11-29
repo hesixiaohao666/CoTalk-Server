@@ -448,7 +448,12 @@ public class ServerSettingsDialog extends JDialog {
                         + "数据存储：SQLite\n"
                         + "网络通信：TCP Socket (NDJSON)"), null);
         addRow(panel, row++, "更新日志", readOnlyArea(
-                "版本：0.4.2(beta)\n"
+                "版本：0.4.3(beta)\n"
+                        + "更新时间：2026-11-29\n"
+                        + "- 优化 AI 空响应处理：首次空白直接转自然语言恢复，减少无意义 JSON 重试\n"
+                        + "- 降低空响应场景的 token 消耗，强制回复仍保留主题兜底\n"
+                        + "- 此次更新兼容 v0.4.0-v0.4.2 的客户端\n"
+                        + "版本：0.4.2(beta)\n"
                         + "更新时间：2026-11-29\n"
                         + "- Headless 端新增对 AI 功能的核心提示词管理，支持通过命令查看、修改、导入与重置\n"
                         + "- AI 识别增强：新增动态 @ 触发词，记忆抽取区分 AI 自身与用户\n"

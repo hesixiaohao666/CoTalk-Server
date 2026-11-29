@@ -255,38 +255,16 @@ public class DeepSeekAiResponder implements AiResponder {
             }
             if (result.isEmptyContent()) {
                 logEmpty("首次", result);
-                result = retryCall(activeRequest, result);
-                if (result.isEmptyContent()) {
-                    logEmpty("重试", result);
-                    List<AiMessage> plainRequest =
-                            withoutInjectedReferences(activeRequest);
-                    if (plainRequest.size() != activeRequest.size()) {
-                        sink.reportError("AI 增强提示空响应，回退普通回答重试");
-                        activeRequest = plainRequest;
-                        result = retryCall(activeRequest, result);
-                        if (result.isEmptyContent()) {
-                            logEmpty("回退", result);
-                            if (mandatory && recoverPlainReply(
-                                    activeRequest)) {
-                                return;
-                            }
-                            if (mandatory) {
-                                handleMandatoryFailure(
-                                        "AI 空响应回退后仍为空");
-                            }
-                            return;
-                        }
-                    } else {
-                        if (mandatory && recoverPlainReply(
-                                activeRequest)) {
-                            return;
-                        }
-                        if (mandatory) {
-                            handleMandatoryFailure("AI 空响应重试后仍为空");
-                        }
-                        return;
-                    }
+                // JSON 模式首次空白时不再重复同一模式重试：强制回复直接转
+                // 自然语言恢复，非强制触发保持静默，避免持续浪费 token。
+                sink.reportError("AI 首次空响应，跳过 JSON 重试以节省 token");
+                if (mandatory && recoverPlainReply(activeRequest)) {
+                    return;
                 }
+                if (mandatory) {
+                    handleMandatoryFailure("AI 空响应，自然语言恢复失败");
+                }
+                return;
             }
             AiReplyParser.ParsedReply reply;
             try {
