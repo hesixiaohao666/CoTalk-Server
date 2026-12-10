@@ -40,7 +40,6 @@ public final class AiProConfig {
         put("ai.pro.round.messageCount", "10");
         put("ai.pro.round.maxMessages", "200");
         put("ai.pro.round.minMessages", "1");
-        put("ai.pro.round.pendingMax", "1");
 
         put("ai.pro.deep.max", "200");
         put("ai.pro.shallow.max", "1000");
@@ -62,8 +61,6 @@ public final class AiProConfig {
         put("ai.pro.extract.minConfidence", "0.5");
         put("ai.pro.extract.maxKeywords", "8");
         put("ai.pro.extract.maxTags", "8");
-        put("ai.pro.review.enabled", "true");
-        put("ai.pro.review.max", "10");
         put("ai.pro.merge.similarity", "0.85");
         put("ai.pro.merge.maxKeywords", "16");
         put("ai.pro.merge.maxTags", "16");
@@ -102,10 +99,8 @@ public final class AiProConfig {
         put("ai.pro.evict.unaccessedDays", "60");
 
         put("ai.pro.emotion.enabled", "true");
-        put("ai.pro.emotion.decayRounds", "3");
         put("ai.pro.emotion.halfLifeMinutes", "30");
         put("ai.pro.emotion.aiWeight", "0.5");
-        put("ai.pro.emotion.memoryBaselineWeight", "0.2");
         put("ai.pro.emotion.promptMaxIntensity", "0.6");
         put("ai.pro.emotion.expressionStrength", "0.65");
         put("ai.pro.emotion.lexicon.positive",
@@ -129,21 +124,6 @@ public final class AiProConfig {
         put("ai.pro.emoji.maxBytes", "524288");
         put("ai.pro.emoji.maxGifBytes", "2097152");
         put("ai.pro.emoji.sensitiveTags", "政治,色情,暴力,广告,隐私");
-
-        put("ai.pro.todo.enabled", "true");
-        put("ai.pro.todo.maxReminders", "2");
-        put("ai.pro.todo.maxRetries", "1");
-        put("ai.pro.todo.maxCreatePerRound", "2");
-        put("ai.pro.todo.maxActionsPerRound", "5");
-        put("ai.pro.todo.maxRemindersPerRound", "5");
-        put("ai.pro.todo.maxPendingPerUser", "10");
-        put("ai.pro.todo.maxChars", "100");
-        put("ai.pro.todo.timezone", ZoneId.systemDefault().getId());
-        put("ai.pro.todo.confirmDraft", "true");
-        put("ai.pro.todo.draftTtlMinutes", "10");
-        put("ai.pro.todo.missWindowHours", "24");
-        put("ai.pro.todo.includeContentInGroup", "true");
-        put("ai.pro.todo.triggers", "提醒我,记得提醒,别忘了,帮我记");
 
         put("ai.pro.privacy.mode", "drop");
         put("ai.pro.privacy.patterns", "");
@@ -299,7 +279,6 @@ public final class AiProConfig {
         requireInt("ai.pro.round.messageCount", 1, 100000);
         requireInt("ai.pro.round.maxMessages", 1, 10000);
         requireInt("ai.pro.round.minMessages", 1, 10000);
-        requireInt("ai.pro.round.pendingMax", 0, 100);
 
         requireInt("ai.pro.deep.max", 1, 100000);
         requireInt("ai.pro.shallow.max", 1, 1000000);
@@ -321,7 +300,6 @@ public final class AiProConfig {
         requireDouble("ai.pro.extract.minConfidence", 0.0, 1.0);
         requireInt("ai.pro.extract.maxKeywords", 0, 100);
         requireInt("ai.pro.extract.maxTags", 0, 100);
-        requireInt("ai.pro.review.max", 0, 1000);
         requireDouble("ai.pro.merge.similarity", 0.0, 1.0);
         requireInt("ai.pro.merge.maxKeywords", 0, 1000);
         requireInt("ai.pro.merge.maxTags", 0, 1000);
@@ -379,10 +357,8 @@ public final class AiProConfig {
                 "ai.pro.evict.w.redundancy");
         requireInt("ai.pro.evict.unaccessedDays", 0, 36500);
 
-        requireInt("ai.pro.emotion.decayRounds", 1, 100);
         requireInt("ai.pro.emotion.halfLifeMinutes", 1, 525600);
         requireDouble("ai.pro.emotion.aiWeight", 0.0, 1.0);
-        requireDouble("ai.pro.emotion.memoryBaselineWeight", 0.0, 1.0);
         requireDouble("ai.pro.emotion.promptMaxIntensity", 0.0, 1.0);
         requireDouble("ai.pro.emotion.expressionStrength", 0.0, 1.0);
 
@@ -398,21 +374,6 @@ public final class AiProConfig {
         requireInt("ai.pro.search.count", 1, 20);
         requireInt("ai.pro.search.timeoutMs", 1000, 60000);
         requireInt("ai.pro.search.maxQueryChars", 1, 128);
-
-        requireInt("ai.pro.todo.maxReminders", 1, 20);
-        requireInt("ai.pro.todo.maxRetries", 0, 5);
-        requireInt("ai.pro.todo.maxCreatePerRound", 0, 100);
-        requireInt("ai.pro.todo.maxActionsPerRound", 0, 100);
-        requireInt("ai.pro.todo.maxRemindersPerRound", 0, 100);
-        requireInt("ai.pro.todo.maxPendingPerUser", 1, 1000);
-        requireInt("ai.pro.todo.maxChars", 1, 1000);
-        requireInt("ai.pro.todo.draftTtlMinutes", 1, 1440);
-        requireInt("ai.pro.todo.missWindowHours", 0, 720);
-        try {
-            ZoneId.of(getString("ai.pro.todo.timezone").trim());
-        } catch (Exception e) {
-            throw new IllegalArgumentException("ai.pro.todo.timezone 时区无效");
-        }
 
         String privacyMode = getString("ai.pro.privacy.mode").trim();
         if (!"drop".equalsIgnoreCase(privacyMode)

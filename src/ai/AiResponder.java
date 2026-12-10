@@ -40,5 +40,11 @@ public interface AiResponder {
     default void onPokeAi(Member sender, Member aiMember) {
     }
 
+    /**
+     * 消息被撤回后通知 AI，用于归档由该消息抽取的长期记忆。
+     */
+    default void onMessageRecalled(String msgUuid, long seq) {
+    }
+
     void shutdown();
 }

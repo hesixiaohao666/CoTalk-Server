@@ -19,7 +19,6 @@ public final class AiProConfigMeta {
     public static final String GROUP_EXTRACT = "抽取、合并与检索";
     public static final String GROUP_EMOTION = "情绪";
     public static final String GROUP_EMOJI = "表情";
-    public static final String GROUP_TODO = "待办";
     public static final String GROUP_SEARCH = "搜索、时间与隐私";
     public static final String GROUP_WEIGHTS = "权重与高级参数";
 
@@ -29,7 +28,6 @@ public final class AiProConfigMeta {
             GROUP_EXTRACT,
             GROUP_EMOTION,
             GROUP_EMOJI,
-            GROUP_TODO,
             GROUP_SEARCH,
             GROUP_WEIGHTS);
 
@@ -85,8 +83,6 @@ public final class AiProConfigMeta {
                 1, 10000, "条", "");
         integer("round.minMessages", "轮次最小消息数", GROUP_BASIC,
                 1, 10000, "条", "");
-        integer("round.pendingMax", "待处理轮次上限", GROUP_BASIC,
-                0, 100, "轮", "");
 
         // 记忆容量与清理
         integer("deep.max", "深层记忆上限", GROUP_MEMORY,
@@ -129,10 +125,6 @@ public final class AiProConfigMeta {
                 0, 100, "个", "");
         integer("extract.maxTags", "每条最多标签", GROUP_EXTRACT,
                 0, 100, "个", "");
-        bool("review.enabled", "启用抽取复核", GROUP_EXTRACT,
-                "对低置信度记忆进行二次复核", true);
-        integer("review.max", "复核队列上限", GROUP_EXTRACT,
-                0, 1000, "条", "");
         decimal("merge.similarity", "合并相似度阈值", GROUP_EXTRACT,
                 0.0, 1.0, "", "");
         integer("merge.maxKeywords", "合并后最多关键词", GROUP_EXTRACT,
@@ -159,14 +151,10 @@ public final class AiProConfigMeta {
         // 情绪
         bool("emotion.enabled", "启用情绪系统", GROUP_EMOTION,
                 "让 AI 的语气随群聊情绪变化", true);
-        integer("emotion.decayRounds", "情绪衰减轮次", GROUP_EMOTION,
-                1, 100, "轮", "");
         integer("emotion.halfLifeMinutes", "情绪半衰期", GROUP_EMOTION,
                 1, 525600, "分钟", "");
         decimal("emotion.aiWeight", "AI 情绪权重", GROUP_EMOTION,
                 0.0, 1.0, "", "");
-        decimal("emotion.memoryBaselineWeight", "记忆情绪基线权重",
-                GROUP_EMOTION, 0.0, 1.0, "", "");
         decimal("emotion.promptMaxIntensity", "提示词情绪强度上限",
                 GROUP_EMOTION, 0.0, 1.0, "", "");
         decimal("emotion.expressionStrength", "情绪表达强度",
@@ -205,36 +193,6 @@ public final class AiProConfigMeta {
         integer("emoji.maxGifBytes", "GIF 上限", GROUP_EMOJI,
                 1, 100 * 1024 * 1024, "字节", "");
         list("emoji.sensitiveTags", "敏感标签", GROUP_EMOJI,
-                "逗号分隔");
-
-        // 待办
-        bool("todo.enabled", "启用待办系统", GROUP_TODO,
-                "允许 AI 创建与提醒待办", true);
-        integer("todo.maxReminders", "单条最多提醒", GROUP_TODO,
-                1, 20, "次", "");
-        integer("todo.maxRetries", "提醒最大重试", GROUP_TODO,
-                0, 5, "次", "");
-        integer("todo.maxCreatePerRound", "每轮最多创建", GROUP_TODO,
-                0, 100, "条", "");
-        integer("todo.maxActionsPerRound", "每轮最多操作", GROUP_TODO,
-                0, 100, "条", "");
-        integer("todo.maxRemindersPerRound", "每轮最多提醒", GROUP_TODO,
-                0, 100, "条", "");
-        integer("todo.maxPendingPerUser", "每人待办上限", GROUP_TODO,
-                1, 1000, "条", "");
-        integer("todo.maxChars", "待办内容最大字符", GROUP_TODO,
-                1, 1000, "字符", "");
-        text("todo.timezone", "待办时区", GROUP_TODO,
-                "IANA 时区，例如 Asia/Shanghai");
-        bool("todo.confirmDraft", "确认后再创建", GROUP_TODO,
-                "先发送确认草稿，用户确认后创建待办", true);
-        integer("todo.draftTtlMinutes", "草稿有效期", GROUP_TODO,
-                1, 1440, "分钟", "");
-        integer("todo.missWindowHours", "错过提醒窗口", GROUP_TODO,
-                0, 720, "小时", "");
-        bool("todo.includeContentInGroup", "群内显示待办内容",
-                GROUP_TODO, "关闭后群内只提示有提醒", true);
-        list("todo.triggers", "待办触发词", GROUP_TODO,
                 "逗号分隔");
 
         // 搜索、时间与隐私

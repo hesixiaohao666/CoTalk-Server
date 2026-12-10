@@ -296,39 +296,6 @@ public class Database implements AutoCloseable {
         statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_emoji_hash "
                 + "ON ai_emoji(content_hash)");
 
-        statement.execute("CREATE TABLE IF NOT EXISTS ai_todo ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "todo_id TEXT NOT NULL UNIQUE, "
-                + "user_id TEXT NOT NULL, "
-                + "user_tag TEXT, "
-                + "user_name TEXT NOT NULL, "
-                + "content TEXT NOT NULL, "
-                + "remind_at INTEGER NOT NULL, "
-                + "timezone TEXT NOT NULL, "
-                + "status TEXT NOT NULL DEFAULT 'pending', "
-                + "remind_count INTEGER NOT NULL DEFAULT 0, "
-                + "retry_count INTEGER NOT NULL DEFAULT 0, "
-                + "last_remind_at INTEGER, "
-                + "source_seq INTEGER, "
-                + "created_at INTEGER NOT NULL, "
-                + "updated_at INTEGER NOT NULL"
-                + ")");
-        statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_todo_due "
-                + "ON ai_todo(status, remind_at)");
-        statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_todo_user "
-                + "ON ai_todo(user_id, status)");
-
-        statement.execute("CREATE TABLE IF NOT EXISTS ai_todo_draft ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "user_id TEXT NOT NULL, "
-                + "user_tag TEXT, "
-                + "user_name TEXT NOT NULL, "
-                + "content TEXT NOT NULL, "
-                + "created_at INTEGER NOT NULL, "
-                + "expires_at INTEGER NOT NULL, "
-                + "UNIQUE(user_tag)"
-                + ")");
-
         statement.execute("CREATE TABLE IF NOT EXISTS ai_round ("
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "started_at INTEGER NOT NULL, "
@@ -340,25 +307,20 @@ public class Database implements AutoCloseable {
                 + "extracted_count INTEGER NOT NULL DEFAULT 0, "
                 + "inserted_count INTEGER NOT NULL DEFAULT 0, "
                 + "merged_count INTEGER NOT NULL DEFAULT 0, "
-                + "promoted_count INTEGER NOT NULL DEFAULT 0, "
-                + "demoted_count INTEGER NOT NULL DEFAULT 0, "
-                + "deleted_count INTEGER NOT NULL DEFAULT 0, "
                 + "status TEXT NOT NULL, "
                 + "error TEXT"
                 + ")");
         statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_round_time "
                 + "ON ai_round(started_at)");
 
-        statement.execute("CREATE TABLE IF NOT EXISTS ai_todo_event ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "todo_id TEXT NOT NULL, "
-                + "action TEXT NOT NULL, "
-                + "operator TEXT NOT NULL, "
-                + "detail TEXT, "
-                + "created_at INTEGER NOT NULL"
-                + ")");
-        statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_todo_event_todo "
-                + "ON ai_todo_event(todo_id, created_at)");
+        // v4020：待办功能下线，清理旧表；清理 ai_round 未使用统计列。
+        statement.execute("DROP TABLE IF EXISTS ai_todo_event");
+        statement.execute("DROP TABLE IF EXISTS ai_todo_draft");
+        statement.execute("DROP TABLE IF EXISTS ai_todo");
+        dropColumnIfExists(statement, "ai_round", "promoted_count");
+        dropColumnIfExists(statement, "ai_round", "demoted_count");
+        dropColumnIfExists(statement, "ai_round", "deleted_count");
+
     }
 
     private static void createAnnouncementTables(Statement statement)
@@ -447,6 +409,27 @@ public class Database implements AutoCloseable {
         }
         statement.execute("ALTER TABLE " + table
                 + " ADD COLUMN " + column + " " + definition);
+    }
+
+    private static void dropColumnIfExists(Statement statement,
+                                           String table,
+                                           String column)
+            throws SQLException {
+        try (ResultSet result = statement.executeQuery(
+                "PRAGMA table_info(" + table + ")")) {
+            boolean found = false;
+            while (result.next()) {
+                if (column.equalsIgnoreCase(result.getString("name"))) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return;
+            }
+        }
+        statement.execute("ALTER TABLE " + table
+                + " DROP COLUMN " + column);
     }
 
     public synchronized Connection connection() {

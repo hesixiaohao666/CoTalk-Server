@@ -959,6 +959,7 @@ public class ChatServer implements AiReplySink {
                 messageService.recallByMsgId(msgId, clientTag);
         if (result.success) {
             broadcastRecall(result);
+            notifyMessageRecalled(result.message);
         }
         return result;
     }
@@ -968,6 +969,7 @@ public class ChatServer implements AiReplySink {
                 messageService.forceRecallBySeq(seq);
         if (result.success) {
             broadcastRecall(result);
+            notifyMessageRecalled(result.message);
         }
         return result;
     }
@@ -976,12 +978,36 @@ public class ChatServer implements AiReplySink {
      * 管理员强制撤回任意消息，不受发送者与 2 分钟限制。
      */
     public MessageService.RecallResult forceRecallByMsgId(String msgId) {
+        return forceRecallByMsgId(msgId, null);
+    }
+
+    public MessageService.RecallResult forceRecallByMsgId(
+            String msgId, String requesterTag) {
         MessageService.RecallResult result =
-                messageService.forceRecallByMsgId(msgId);
+                messageService.forceRecallByMsgId(msgId, requesterTag);
         if (result.success) {
             broadcastRecall(result);
+            notifyMessageRecalled(result.message);
         }
         return result;
+    }
+
+    private void notifyMessageRecalled(Message message) {
+        if (message == null) {
+            return;
+        }
+        AiResponder responder = aiResponder;
+        if (responder == null || !responder.isActive()) {
+            return;
+        }
+        submitAiIo(() -> {
+            try {
+                responder.onMessageRecalled(
+                        message.msgUuid, message.seq);
+            } catch (Exception e) {
+                events.onLog("AI 撤回记忆同步异常：" + e.getMessage());
+            }
+        }, "撤回记忆");
     }
 
     private void broadcastRecall(MessageService.RecallResult result) {

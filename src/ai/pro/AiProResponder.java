@@ -36,7 +36,6 @@ public class AiProResponder extends DeepSeekAiResponder {
     private final MemoryPipeline pipeline;
     private final EmotionEngine emotionEngine;
     private final AiEmojiService emojiService;
-    private final AiTodoService todoService;
     private final AiProSearchService searchService;
     private final MessageService messageService;
     private final AiImageResolver imageResolver;
@@ -83,15 +82,6 @@ public class AiProResponder extends DeepSeekAiResponder {
             this.emotionEngine = new EmotionEngine(
                     config.aiPro, new EmotionStore(database), sink);
             this.emotionEngine.start();
-            AiTodoService todos = null;
-            try {
-                todos = new AiTodoService(
-                        new AiTodoStore(database), config.aiPro, sink);
-                todos.start();
-            } catch (Exception e) {
-                sink.reportError("AI 待办初始化失败：" + e.getMessage());
-            }
-            this.todoService = todos;
             AiEmojiService emojis = null;
             if (attachmentService != null) {
                 try {
@@ -111,7 +101,7 @@ public class AiProResponder extends DeepSeekAiResponder {
             this.pipeline = new MemoryPipeline(
                     database, messageService, client,
                     config.aiPro, sink, memoryStore, indexManager,
-                    emotionEngine, todoService, config.aiName);
+                    emotionEngine, config.aiName);
             this.pipeline.start();
             this.preprocessService = new AiPreprocessService(
                     config.aiPro, sink, keywords, searchService,
@@ -121,7 +111,6 @@ public class AiProResponder extends DeepSeekAiResponder {
             this.indexManager = null;
             this.retriever = null;
             this.emotionEngine = null;
-            this.todoService = null;
             this.emojiService = null;
             this.searchService = null;
             this.pipeline = null;
@@ -228,6 +217,23 @@ public class AiProResponder extends DeepSeekAiResponder {
                 + " 拍了拍 AI", true, recentContext());
     }
 
+    @Override
+    public void onMessageRecalled(String msgUuid, long seq) {
+        if (memoryStore == null || indexManager == null) {
+            return;
+        }
+        try {
+            int archived = memoryStore.archiveBySource(msgUuid, seq);
+            if (archived > 0) {
+                indexManager.rebuildQuietly();
+                sink.reportError("AI 记忆隐私同步：撤回消息已归档 "
+                        + archived + " 条关联记忆");
+            }
+        } catch (Exception e) {
+            sink.reportError("AI 记忆撤回同步失败：" + e.getMessage());
+        }
+    }
+
     private List<Message> recentContext() {
         if (messageService == null) {
             return Collections.emptyList();
@@ -314,9 +320,6 @@ public class AiProResponder extends DeepSeekAiResponder {
     public void shutdown() {
         if (pipeline != null) {
             pipeline.shutdown();
-        }
-        if (todoService != null) {
-            todoService.shutdown();
         }
         if (emojiService != null) {
             emojiService.shutdown();

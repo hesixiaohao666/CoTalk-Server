@@ -218,6 +218,90 @@ public class MemoryStore {
         }
     }
 
+    public void linkSource(String memoryId,
+                           long messageSeq,
+                           String messageId,
+                           long now) throws SQLException {
+        if (memoryId == null || memoryId.isEmpty() || messageSeq <= 0) {
+            return;
+        }
+        synchronized (database) {
+            Connection connection = database.connection();
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "INSERT OR IGNORE INTO ai_memory_source("
+                            + "memory_id, message_seq, message_id, created_at"
+                            + ") VALUES(?,?,?,?)")) {
+                statement.setString(1, memoryId);
+                statement.setLong(2, messageSeq);
+                statement.setString(3, messageId);
+                statement.setLong(4, now);
+                statement.executeUpdate();
+            }
+        }
+    }
+
+    /**
+     * 消息被撤回：归档所有以该消息为来源的 active 记忆。
+     */
+    public int archiveBySource(String messageId, long messageSeq)
+            throws SQLException {
+        synchronized (database) {
+            Connection connection = database.connection();
+            List<String> ids = new ArrayList<>();
+            List<String> layers = new ArrayList<>();
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT DISTINCT m.memory_id, m.layer "
+                            + "FROM ai_memory_source s "
+                            + "JOIN ai_memory m ON m.memory_id = s.memory_id "
+                            + "WHERE m.status = 'active' AND ("
+                            + "s.message_id = ? OR s.message_seq = ?)")) {
+                query.setString(1, messageId == null ? "" : messageId);
+                query.setLong(2, messageSeq);
+                try (ResultSet result = query.executeQuery()) {
+                    while (result.next()) {
+                        ids.add(result.getString(1));
+                        layers.add(result.getString(2));
+                    }
+                }
+            }
+            if (ids.isEmpty()) {
+                return 0;
+            }
+            long now = System.currentTimeMillis();
+            try (PreparedStatement update = connection.prepareStatement(
+                    "UPDATE ai_memory SET status = 'archived', "
+                            + "audit_note = ?, updated_at = ? "
+                            + "WHERE memory_id = ? AND status = 'active'")) {
+                for (String id : ids) {
+                    update.setString(1, "source message recalled");
+                    update.setLong(2, now);
+                    update.setString(3, id);
+                    update.executeUpdate();
+                }
+            }
+            try (PreparedStatement audit = connection.prepareStatement(
+                    "INSERT INTO ai_memory_audit("
+                            + "memory_id, action, layer_before, layer_after, "
+                            + "before_json, after_json, operator, note, created_at"
+                            + ") VALUES(?,?,?,?,?,?,?,?,?)")) {
+                for (int i = 0; i < ids.size(); i++) {
+                    audit.setString(1, ids.get(i));
+                    audit.setString(2, "recall_archive");
+                    audit.setString(3, layers.get(i));
+                    audit.setString(4, MemoryLayer.fromDb(layers.get(i)).dbValue);
+                    audit.setString(5, null);
+                    audit.setString(6, null);
+                    audit.setString(7, "message-recall");
+                    audit.setString(8, "source message recalled");
+                    audit.setLong(9, now);
+                    audit.addBatch();
+                }
+                audit.executeBatch();
+            }
+            return ids.size();
+        }
+    }
+
     /**
      * 检索命中：同一批次同一 memory 只更新一次。
      */

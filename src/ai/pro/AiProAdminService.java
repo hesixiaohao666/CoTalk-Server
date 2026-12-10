@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * AI Pro 本机管理：统计、记忆/待办/表情管理与导出。GUI 与 Headless 共用。
+ * AI Pro 本机管理：统计、记忆与表情管理、导出。GUI 与 Headless 共用。
  */
 public class AiProAdminService {
 
@@ -20,7 +20,6 @@ public class AiProAdminService {
     private final ServerConfig config;
     private final MemoryStore memoryStore;
     private final CoreMemoryStore coreMemoryStore;
-    private final AiTodoStore todoStore;
     private final AiEmojiStore emojiStore;
     private final EmotionStore emotionStore;
     private final Consumer<String> logger;
@@ -38,7 +37,6 @@ public class AiProAdminService {
         this.coreMemoryStore = new CoreMemoryStore(database);
         this.coreMemoryStore.initialize(config.aiName,
                 config.aiPromptCustom, config.aiPro.ownerNames());
-        this.todoStore = new AiTodoStore(database);
         this.emojiStore = new AiEmojiStore(
                 database, Paths.get("data", "ai-pro", "emoji"));
         this.emotionStore = new EmotionStore(database);
@@ -273,31 +271,6 @@ public class AiProAdminService {
                 config.aiPromptCustom,
                 config.aiPro.ownerNames()).custom;
         updateCustomPrompt(defaultPrompt, operator);
-    }
-
-    public List<AiTodo> listTodos(int limit) throws Exception {
-        return todoStore.listAll(limit);
-    }
-
-    public void todoAction(String todoId,
-                           String action,
-                           long deferTo,
-                           String operator) throws Exception {
-        AiTodo todo = todoStore.findByTodoId(todoId);
-        if (todo == null) {
-            throw new IllegalArgumentException("待办不存在");
-        }
-        long now = System.currentTimeMillis();
-        if ("done".equals(action)) {
-            todoStore.updateStatus(todoId, "done", todo.remindAt, now);
-        } else if ("cancel".equals(action)) {
-            todoStore.updateStatus(todoId, "cancelled", todo.remindAt, now);
-        } else if ("defer".equals(action) && deferTo > now) {
-            todoStore.updateStatus(todoId, "pending", deferTo, now);
-        } else {
-            throw new IllegalArgumentException("待办操作无效");
-        }
-        todoStore.insertEvent(todoId, action, operator, "", now);
     }
 
     public List<AiEmoji> listEmojis(int limit) throws Exception {

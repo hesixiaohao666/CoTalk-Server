@@ -25,20 +25,6 @@ public final class MemoryExtractor {
         public double intensity;
     }
 
-    public static final class ExtractedTodo {
-        public String content = "";
-        public long remindAt;
-        public String timezone = "";
-        public String user = "";
-        public boolean explicit;
-    }
-
-    public static final class ExtractedTodoAction {
-        public String action = "";
-        public String todoId = "";
-        public long deferTo;
-    }
-
     public static final class Extracted {
         public String content = "";
         public String category = "other";
@@ -51,6 +37,7 @@ public final class MemoryExtractor {
         public double emotionalSalience;
         public boolean reconstructable;
         public double confidence;
+        public List<Long> sourceSeqs = new ArrayList<>();
     }
 
     private final AiProConfig config;
@@ -122,6 +109,7 @@ public final class MemoryExtractor {
             memory.tags = listJson(item.get("tags"), maxTags);
             memory.subject = MemoryText.normalize(
                     string(item, "subject", ""));
+            memory.sourceSeqs = longList(item.get("source_seqs"));
             memory.source = MemorySource.fromDb(
                     string(item, "source", "ai_inference"));
             memory.explicit = snapFlag(doubleValue(item, "explicit", 0));
@@ -162,80 +150,6 @@ public final class MemoryExtractor {
         return result;
     }
 
-    public List<ExtractedTodo> parseTodos(String raw) {
-        List<ExtractedTodo> result = new ArrayList<>();
-        JsonObject object = JsonUtil.parseObject(
-                stripCodeFence(raw == null ? "" : raw.trim()));
-        if (object == null || !object.has("todos")
-                || !object.get("todos").isJsonArray()) {
-            return result;
-        }
-        JsonArray array = object.getAsJsonArray("todos");
-        int max = Math.min(config.getInt("ai.pro.todo.maxCreatePerRound"),
-                array.size());
-        for (int i = 0; i < max; i++) {
-            JsonElement item = array.get(i);
-            if (item == null || !item.isJsonObject()) {
-                continue;
-            }
-            JsonObject todo = item.getAsJsonObject();
-            String content = MemoryText.normalize(
-                    string(todo, "content", ""));
-            if (content.isEmpty() || content.length()
-                    > config.getInt("ai.pro.todo.maxChars")) {
-                continue;
-            }
-            ExtractedTodo extracted = new ExtractedTodo();
-            extracted.content = content;
-            extracted.remindAt = (long) doubleValue(
-                    todo, "remind_at", 0);
-            extracted.timezone = string(todo, "timezone",
-                    config.getString("ai.pro.todo.timezone"));
-            extracted.user = MemoryText.normalize(
-                    string(todo, "user", ""));
-            extracted.explicit = snapFlag(
-                    doubleValue(todo, "explicit", 0));
-            if (extracted.remindAt > 0) {
-                result.add(extracted);
-            }
-        }
-        return result;
-    }
-
-    public List<ExtractedTodoAction> parseTodoActions(String raw) {
-        List<ExtractedTodoAction> result = new ArrayList<>();
-        JsonObject object = JsonUtil.parseObject(
-                stripCodeFence(raw == null ? "" : raw.trim()));
-        if (object == null || !object.has("todo_actions")
-                || !object.get("todo_actions").isJsonArray()) {
-            return result;
-        }
-        JsonArray array = object.getAsJsonArray("todo_actions");
-        int max = Math.min(config.getInt("ai.pro.todo.maxActionsPerRound"),
-                array.size());
-        for (int i = 0; i < max; i++) {
-            JsonElement item = array.get(i);
-            if (item == null || !item.isJsonObject()) {
-                continue;
-            }
-            JsonObject action = item.getAsJsonObject();
-            String type = string(action, "action", "");
-            if (!"done".equalsIgnoreCase(type)
-                    && !"cancel".equalsIgnoreCase(type)
-                    && !"defer".equalsIgnoreCase(type)) {
-                continue;
-            }
-            ExtractedTodoAction extracted = new ExtractedTodoAction();
-            extracted.action = type.toLowerCase(Locale.ROOT);
-            extracted.todoId = string(action, "todo_id", "");
-            extracted.deferTo = (long) doubleValue(action, "defer_to", 0);
-            if (!extracted.todoId.isEmpty()) {
-                result.add(extracted);
-            }
-        }
-        return result;
-    }
-
     private String buildSystemPrompt() {
         return "你是记忆整理器，不是聊天回复者。只输出 JSON 对象，"
                 + "不输出解释、推理或 Markdown。\n"
@@ -255,28 +169,23 @@ public final class MemoryExtractor {
                 + "例如“我喜欢摸鱼”；不得写成“用户说……”或“AI说……”。\n"
                 + "系统事件和 AI 自身发言的可信度低于用户陈述，"
                 + "只抽取明确的事件性事实，不要据此编造用户偏好。\n"
-                + "成员以“昵称（@稳定用户名）”标识；记忆的 subject 与待办的 user"
+                + "成员以“昵称（@稳定用户名）”标识；记忆的 subject"
                 + "必须填写 @ 后的稳定用户名，不要填昵称。"
                 + "同一稳定用户名重进群仍是同一人，不得当作新成员。\n"
+                + "每条消息前的 [#序号] 是消息序号；memories[].source_seqs"
+                + "必须填写该记忆来源的消息序号数组，不得编造。\n"
                 + "最多输出 " + config.getInt("ai.pro.extract.maxPerRound")
                 + " 条；无法确定时省略。\n"
-                + "只有用户明确说“提醒我/记得提醒/别忘了”等且时间明确时才返回 todos；"
-                + "时间不明确时不要创建。\n"
                 + "输出 Schema："
                 + "{\"memories\":[{\"content\":\"短句记忆\","
                 + "\"category\":\"fact\",\"keywords\":[\"词\"],"
                 + "\"tags\":[\"标签\"],\"subject\":\"稳定用户名或空\","
                 + "\"source\":\"user_statement\",\"explicit\":0,"
+                + "\"source_seqs\":[123],"
                 + "\"task_relevance\":0.5,\"emotional\":0.5,"
                 + "\"rebuildable\":0,\"confidence\":0.8}],"
                 + "\"emotion\":{\"mood\":\"平静\",\"valence\":0.0,"
-                + "\"arousal\":0.2,\"intensity\":0.2},"
-                + "\"todos\":[{\"content\":\"待办内容\","
-                + "\"remind_at\":1730000000000,"
-                + "\"timezone\":\"Asia/Shanghai\",\"user\":\"稳定用户名\","
-                + "\"explicit\":1}],"
-                + "\"todo_actions\":[{\"action\":\"done\","
-                + "\"todo_id\":\"todo-xxxxxxxx\",\"defer_to\":0}]}";
+                + "\"arousal\":0.2,\"intensity\":0.2}}";
     }
 
     private String buildUserPrompt(List<Message> messages) {
@@ -309,7 +218,8 @@ public final class MemoryExtractor {
                 } else {
                     content = nullToEmpty(message.content);
                 }
-                builder.append(sender).append("：").append(content).append('\n');
+                builder.append("[#").append(message.seq).append("] ")
+                        .append(sender).append("：").append(content).append('\n');
             }
         }
         return builder.toString().trim();
@@ -379,6 +289,22 @@ public final class MemoryExtractor {
             array.add(value);
         }
         return array.toString();
+    }
+
+    private static List<Long> longList(JsonElement element) {
+        List<Long> result = new ArrayList<>();
+        if (element != null && element.isJsonArray()) {
+            for (JsonElement item : element.getAsJsonArray()) {
+                if (item != null && item.isJsonPrimitive()
+                        && item.getAsJsonPrimitive().isNumber()) {
+                    long value = item.getAsLong();
+                    if (value > 0 && !result.contains(value)) {
+                        result.add(value);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     private static String category(String value) {

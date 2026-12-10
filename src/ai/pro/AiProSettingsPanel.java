@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 服务端 AI Pro 管理面板：统计、记忆、待办、表情、核心提示词与高级选项。
+ * 服务端 AI Pro 管理面板：统计、记忆、表情、核心提示词与高级选项。
  */
 public class AiProSettingsPanel extends JPanel {
 
@@ -26,9 +26,6 @@ public class AiProSettingsPanel extends JPanel {
     private final JComboBox<String> memoryStatus =
             new JComboBox<>(new String[]{"全部", "active", "archived", "deleted"});
     private List<Memory> memories;
-    private final DefaultTableModel todoModel;
-    private final JTable todoTable;
-    private List<AiTodo> todos;
     private final DefaultTableModel emojiModel;
     private final JTable emojiTable;
     private List<AiEmoji> emojis;
@@ -67,17 +64,6 @@ public class AiProSettingsPanel extends JPanel {
         memoryTable = new JTable(memoryModel);
         memoryTable.setRowHeight(24);
 
-        todoModel = new DefaultTableModel(
-                new Object[]{"ID", "用户", "内容", "提醒时间", "状态", "次数"},
-                0) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
-        };
-        todoTable = new JTable(todoModel);
-        todoTable.setRowHeight(24);
-
         emojiModel = new DefaultTableModel(
                 new Object[]{"ID", "名称", "手工标签", "AI 标签", "标签状态",
                         "审核", "启用"}, 0) {
@@ -91,7 +77,6 @@ public class AiProSettingsPanel extends JPanel {
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("记忆", buildMemoryTab());
-        tabs.addTab("待办", buildTodoTab());
         tabs.addTab("表情", buildEmojiTab());
         tabs.addTab("核心提示词", buildCoreTab());
         if (advancedPanel != null) {
@@ -195,23 +180,6 @@ public class AiProSettingsPanel extends JPanel {
         }
     }
 
-    private JPanel buildTodoTab() {
-        JPanel panel = new JPanel(new BorderLayout(6, 6));
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        JButton refresh = new JButton("刷新");
-        JButton done = new JButton("完成");
-        JButton cancel = new JButton("取消");
-        refresh.addActionListener(e -> refreshTodos());
-        done.addActionListener(e -> todoAction("done"));
-        cancel.addActionListener(e -> todoAction("cancel"));
-        top.add(refresh);
-        top.add(done);
-        top.add(cancel);
-        panel.add(top, BorderLayout.NORTH);
-        panel.add(new JScrollPane(todoTable), BorderLayout.CENTER);
-        return panel;
-    }
-
     private JPanel buildEmojiTab() {
         JPanel panel = new JPanel(new BorderLayout(6, 6));
         JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
@@ -272,7 +240,6 @@ public class AiProSettingsPanel extends JPanel {
     public void refreshAll() {
         stats.setText(admin.statsText());
         refreshMemories();
-        refreshTodos();
         refreshEmojis();
         refreshCore();
     }
@@ -457,40 +424,6 @@ public class AiProSettingsPanel extends JPanel {
             return null;
         }
         return memories.get(row);
-    }
-
-    private void refreshTodos() {
-        try {
-            todos = admin.listTodos(200);
-            todoModel.setRowCount(0);
-            SimpleDateFormat format = new SimpleDateFormat(
-                    "MM-dd HH:mm", Locale.ROOT);
-            for (AiTodo todo : todos) {
-                todoModel.addRow(new Object[]{
-                        todo.todoId,
-                        todo.userName,
-                        summarize(todo.content),
-                        format.format(new Date(todo.remindAt)),
-                        todo.status,
-                        todo.remindCount
-                });
-            }
-        } catch (Exception e) {
-            error("读取待办失败", e);
-        }
-    }
-
-    private void todoAction(String action) {
-        int row = todoTable.getSelectedRow();
-        if (row < 0 || todos == null || row >= todos.size()) {
-            return;
-        }
-        try {
-            admin.todoAction(todos.get(row).todoId, action, 0L, "admin-gui");
-            refreshAll();
-        } catch (Exception e) {
-            error("更新待办失败", e);
-        }
     }
 
     private void refreshEmojis() {

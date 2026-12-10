@@ -225,9 +225,14 @@ public class MessageService {
     }
 
     public synchronized RecallResult forceRecallByMsgId(String msgId) {
+        return forceRecallByMsgId(msgId, null);
+    }
+
+    public synchronized RecallResult forceRecallByMsgId(
+            String msgId, String requesterTag) {
         try {
             Message message = messageStore.findByMsgUuid(msgId);
-            return recall(message, null, true);
+            return recall(message, requesterTag, true);
         } catch (SQLException e) {
             return RecallResult.failure(Protocol.ERR_DB,
                     "读取消息失败：" + e.getMessage());
@@ -271,7 +276,10 @@ public class MessageService {
                 || message.senderName.trim().isEmpty()
                 ? "用户"
                 : message.senderName.trim();
-        String notice = force
+        boolean forceSelf = force && requesterTag != null
+                && !requesterTag.isEmpty()
+                && requesterTag.equals(message.senderTag);
+        String notice = force && !forceSelf
                 ? "管理员撤回了 " + sender + " 一条消息"
                 : sender + " 撤回了一条消息";
         if (!messageStore.markRecalled(message.msgUuid, notice)) {

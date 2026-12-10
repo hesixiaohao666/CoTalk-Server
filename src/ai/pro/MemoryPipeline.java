@@ -11,10 +11,12 @@ import server.MessageService;
 import store.Database;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -39,7 +41,6 @@ public class MemoryPipeline {
     private final MemoryExtractor extractor;
     private final MemoryConsolidator consolidator;
     private final EmotionEngine emotionEngine;
-    private final AiTodoService todoService;
     private final ScheduledExecutorService scheduler =
             Executors.newSingleThreadScheduledExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "cotalk-ai-memory-timer");
@@ -80,7 +81,7 @@ public class MemoryPipeline {
                           MemoryIndexManager indexManager,
                           EmotionEngine emotionEngine) {
         this(database, messageService, client, config, sink,
-                store, indexManager, emotionEngine, null);
+                store, indexManager, emotionEngine, "");
     }
 
     public MemoryPipeline(Database database,
@@ -91,20 +92,6 @@ public class MemoryPipeline {
                           MemoryStore store,
                           MemoryIndexManager indexManager,
                           EmotionEngine emotionEngine,
-                          AiTodoService todoService) {
-        this(database, messageService, client, config, sink,
-                store, indexManager, emotionEngine, todoService, "");
-    }
-
-    public MemoryPipeline(Database database,
-                          MessageService messageService,
-                          DeepSeekClient client,
-                          AiProConfig config,
-                          AiReplySink sink,
-                          MemoryStore store,
-                          MemoryIndexManager indexManager,
-                          EmotionEngine emotionEngine,
-                          AiTodoService todoService,
                           String aiName) {
         this.messageService = messageService;
         this.client = client;
@@ -113,7 +100,6 @@ public class MemoryPipeline {
         this.store = store;
         this.indexManager = indexManager;
         this.emotionEngine = emotionEngine;
-        this.todoService = todoService;
         this.extractor = new MemoryExtractor(config, aiName);
         this.consolidator = new MemoryConsolidator(store, config, sink);
     }
@@ -237,15 +223,19 @@ public class MemoryPipeline {
             toSeq = window.get(window.size() - 1).seq;
             List<Message> windowMessages = new ArrayList<>();
             List<Message> human = new ArrayList<>();
+            Map<Long, String> seqToId = new HashMap<>();
+            long lastHumanSeq = 0L;
             for (Message message : window) {
-                if (message == null) {
+                if (message == null || message.recalled) {
                     continue;
                 }
                 windowMessages.add(message);
+                seqToId.put(message.seq, message.msgUuid);
                 if (!"system".equals(message.type)
                         && !ai.AiResponder.AI_USER_ID.equals(
                         message.senderId)) {
                     human.add(message);
+                    lastHumanSeq = message.seq;
                 }
             }
             if (windowMessages.size() < config.getInt(
@@ -284,13 +274,6 @@ public class MemoryPipeline {
                             emotion.intensity);
                 }
             }
-            if (todoService != null) {
-                todoService.process(
-                        extractor.parseTodos(raw),
-                        extractor.parseTodoActions(raw),
-                        human);
-            }
-
             List<Memory> active = store.activeMemories();
             String explicitText = joinContents(human);
             boolean explicitTrigger = containsExplicit(explicitText);
@@ -329,8 +312,13 @@ public class MemoryPipeline {
                         duplicate = mostSimilar(active, memory);
                     }
                 }
+                List<Long> sourceSeqs = sourceSeqs(
+                        candidate.sourceSeqs, seqToId.keySet(), lastHumanSeq);
+                long sourceNow = System.currentTimeMillis();
                 if (duplicate != null) {
                     merge(duplicate, memory, active, mergeThreshold);
+                    linkSources(duplicate.memoryId, sourceSeqs,
+                            seqToId, sourceNow);
                     merged++;
                 } else {
                     memory.importance = MemoryScoring.importance(
@@ -348,6 +336,8 @@ public class MemoryPipeline {
                             null, memory.layer, null, null,
                             "system", "round-extract",
                             System.currentTimeMillis());
+                    linkSources(memory.memoryId, sourceSeqs,
+                            seqToId, sourceNow);
                     active.add(memory);
                     inserted++;
                 }
@@ -375,6 +365,38 @@ public class MemoryPipeline {
                 // 记录失败不影响回复。
             }
             storeLastRoundAt();
+        }
+    }
+
+    private static List<Long> sourceSeqs(List<Long> declared,
+                                         Set<Long> valid,
+                                         long fallbackSeq) {
+        List<Long> result = new ArrayList<>();
+        if (declared != null) {
+            for (Long seq : declared) {
+                if (seq != null && valid.contains(seq)
+                        && !result.contains(seq)) {
+                    result.add(seq);
+                }
+            }
+        }
+        if (result.isEmpty() && fallbackSeq > 0
+                && valid.contains(fallbackSeq)) {
+            result.add(fallbackSeq);
+        }
+        return result;
+    }
+
+    private void linkSources(String memoryId,
+                             List<Long> sourceSeqs,
+                             Map<Long, String> seqToId,
+                             long now) throws Exception {
+        if (memoryId == null || sourceSeqs == null) {
+            return;
+        }
+        for (Long seq : sourceSeqs) {
+            store.linkSource(memoryId, seq,
+                    seqToId.get(seq), now);
         }
     }
 

@@ -1,7 +1,6 @@
 package server;
 
 import ai.pro.AiProAdminService;
-import ai.pro.AiTodo;
 import ai.pro.CoreMemory;
 import ai.pro.Memory;
 import ai.pro.MemoryLayer;
@@ -200,9 +199,6 @@ public final class HeadlessCommandProcessor {
         log("  ai clear cache|all");
         log("  ai export <path>");
         log("  ai import <path>");
-        log("  ai todos");
-        log("  ai todo done|cancel <id>");
-        log("  ai todo defer <id> <timestamp>");
         log("  ai emotion [reset]");
         log("  ai search status|reset");
         log("  ai prompt                    查看核心提示词");
@@ -604,12 +600,6 @@ public final class HeadlessCommandProcessor {
             case "import":
                 importMemory(admin, value);
                 return;
-            case "todos":
-                todos(admin);
-                return;
-            case "todo":
-                todo(admin, parts);
-                return;
             case "emotion":
                 emotion(admin, parts.length > 1 ? parts[1] : "");
                 return;
@@ -619,7 +609,7 @@ public final class HeadlessCommandProcessor {
             default:
                 String suggestion = suggest(sub,
                         "stats", "memories", "memory", "emojis", "emoji",
-                        "clear", "export", "import", "todos", "todo",
+                        "clear", "export", "import",
                         "emotion", "search", "prompt", "optimize");
                 log("未知 AI 命令：" + sub
                         + (suggestion == null ? "" : "，是否想输入 ai "
@@ -862,60 +852,6 @@ public final class HeadlessCommandProcessor {
                     + " 条，跳过重复 " + result.skipped + " 条");
         } catch (Exception e) {
             log("记忆导入失败：" + e.getMessage());
-        }
-    }
-
-    private void todos(AiProAdminService admin) {
-        try {
-            List<AiTodo> todos = admin.listTodos(50);
-            if (todos.isEmpty()) {
-                log("暂无待办");
-                return;
-            }
-            for (AiTodo todo : todos) {
-                log(todo.todoId + " " + todo.userName + " "
-                        + todo.status + "：" + summarize(todo.content));
-            }
-        } catch (Exception e) {
-            log("读取待办失败：" + e.getMessage());
-        }
-    }
-
-    private void todo(AiProAdminService admin, String[] parts) {
-        String action = parts.length > 1
-                ? parts[1].toLowerCase(Locale.ROOT) : "";
-        String remainder = parts.length > 2 ? parts[2].trim() : "";
-        String[] todoParts = remainder.split("\\s+", 2);
-        String id = todoParts.length > 0 ? todoParts[0] : "";
-        if (id.isEmpty()) {
-            log("用法：ai todo done|cancel <id>");
-            return;
-        }
-        long deferTo = 0L;
-        if ("defer".equals(action)) {
-            if (todoParts.length < 2) {
-                log("用法：ai todo defer <id> <timestamp>");
-                return;
-            }
-            try {
-                deferTo = Long.parseLong(todoParts[1]);
-            } catch (NumberFormatException e) {
-                log("defer 时间戳必须是毫秒整数");
-                return;
-            }
-            if (deferTo <= System.currentTimeMillis()) {
-                log("defer 时间必须晚于当前时间");
-                return;
-            }
-        } else if (!"done".equals(action) && !"cancel".equals(action)) {
-            log("用法：ai todo done|cancel|defer <id> [timestamp]");
-            return;
-        }
-        try {
-            admin.todoAction(id, action, deferTo, OPERATOR);
-            log("待办已更新：" + id);
-        } catch (Exception e) {
-            log("待办操作失败：" + e.getMessage());
         }
     }
 

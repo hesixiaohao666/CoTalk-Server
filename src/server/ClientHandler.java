@@ -1279,7 +1279,7 @@ public class ClientHandler implements Runnable {
         boolean force = config.adminEnabled
                 && member != null && member.admin;
         MessageService.RecallResult result = force
-                ? server.forceRecallByMsgId(msgId)
+                ? server.forceRecallByMsgId(msgId, clientTag)
                 : server.recallByMsgId(msgId, clientTag);
         if (!result.success) {
             send(Protocol.error(result.errorCode,
