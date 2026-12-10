@@ -27,7 +27,11 @@ public final class DeepSeekResult {
     }
 
     public boolean isEmptyContent() {
-        return content.strip().isEmpty();
+        return EmptyResponseClassifier.isBlank(content);
+    }
+
+    public String blankKind() {
+        return EmptyResponseClassifier.label(content);
     }
 
     public int contentLength() {

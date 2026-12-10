@@ -238,6 +238,7 @@ public class DeepSeekAiResponder implements AiResponder {
             List<AiMessage> request = buildRequestMessages(
                     mergedMessages, context, mandatory);
             List<AiMessage> activeRequest = request;
+            boolean jsonModeRequested = client.isJsonModeActive();
             DeepSeekResult result;
             try {
                 result = client.chatCompletionResult(activeRequest);
@@ -255,16 +256,40 @@ public class DeepSeekAiResponder implements AiResponder {
             }
             if (result.isEmptyContent()) {
                 logEmpty("首次", result);
-                // JSON 模式首次空白时不再重复同一模式重试：强制回复直接转
-                // 自然语言恢复，非强制触发保持静默，避免持续浪费 token。
-                sink.reportError("AI 首次空响应，跳过 JSON 重试以节省 token");
-                if (mandatory && recoverPlainReply(activeRequest)) {
+                sink.reportError("AI 空响应诊断：jsonMode="
+                        + jsonModeRequested
+                        + "，blankKind=" + result.blankKind()
+                        + "，requestId=" + safe(result.requestId));
+                // 若本次使用了 JSON 模式，先用无 response_format 的
+                // 结构化请求争取保留 actions；仍空白再走自然语言恢复。
+                if (jsonModeRequested) {
+                    try {
+                        String structured =
+                                client.chatCompletionWithoutJsonFormat(
+                                        activeRequest, config.aiMaxTokens,
+                                        false);
+                        DeepSeekResult fallback =
+                                DeepSeekResult.from(structured);
+                        if (!fallback.isEmptyContent()) {
+                            result = fallback;
+                        } else {
+                            logEmpty("无JSON模式", fallback);
+                        }
+                    } catch (Exception e) {
+                        sink.reportError("AI 无 JSON 模式重试失败："
+                                + e.getMessage());
+                    }
+                }
+                if (result.isEmptyContent()) {
+                    sink.reportError("AI 空响应，跳过重复 JSON 重试以节省 token");
+                    if (mandatory && recoverPlainReply(activeRequest)) {
+                        return;
+                    }
+                    if (mandatory) {
+                        handleMandatoryFailure("AI 空响应，自然语言恢复失败");
+                    }
                     return;
                 }
-                if (mandatory) {
-                    handleMandatoryFailure("AI 空响应，自然语言恢复失败");
-                }
-                return;
             }
             AiReplyParser.ParsedReply reply;
             try {
@@ -395,6 +420,7 @@ public class DeepSeekAiResponder implements AiResponder {
         sink.reportError("AI " + stage + "空响应：finish_reason="
                 + safe(result.finishReason)
                 + "，contentLength=" + result.contentLength()
+                + "，blankKind=" + result.blankKind()
                 + "，reasoningOnly=" + result.reasoningOnly
                 + "，requestId=" + safe(result.requestId)
                 + "，thinking=" + result.thinking

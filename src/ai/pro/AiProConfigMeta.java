@@ -40,6 +40,10 @@ public final class AiProConfigMeta {
         // 基础与轮次
         text("model", "AI 模型（高级）", GROUP_BASIC,
                 "留空表示沿用 AI 功能页的模型");
+        text("json.mode", "JSON 模式策略", GROUP_BASIC,
+                "auto / on / off；auto 在空白响应后自动冷却");
+        integer("json.cooldownMs", "JSON 模式冷却", GROUP_BASIC,
+                1000, 86400000, "毫秒", "默认 600000");
         integer("maxTokens", "AI maxTokens（高级）", GROUP_BASIC, 0,
                 Integer.MAX_VALUE, "",
                 "0 表示使用基础模型默认值");

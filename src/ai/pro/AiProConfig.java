@@ -18,6 +18,8 @@ public final class AiProConfig {
         put("ai.pro.model", "");
         put("ai.pro.maxTokens", "0");
         put("ai.pro.timeoutMs", "0");
+        put("ai.pro.json.mode", "auto");
+        put("ai.pro.json.cooldownMs", "600000");
         put("ai.pro.prompt.contextMessages", "10");
         put("ai.pro.time.enabled", "true");
         put("ai.pro.time.timezone", "");
@@ -265,6 +267,15 @@ public final class AiProConfig {
         requireDouble("ai.pro.merge.similarity", 0.0, 1.0);
         requireInt("ai.pro.merge.maxKeywords", 0, 1000);
         requireInt("ai.pro.merge.maxTags", 0, 1000);
+
+        String jsonMode = getString("ai.pro.json.mode").trim()
+                .toLowerCase(java.util.Locale.ROOT);
+        if (!"auto".equals(jsonMode) && !"on".equals(jsonMode)
+                && !"off".equals(jsonMode)) {
+            throw new IllegalArgumentException(
+                    "ai.pro.json.mode 只支持 auto/on/off");
+        }
+        requireInt("ai.pro.json.cooldownMs", 1000, 86_400_000);
 
         requireInt("ai.pro.retrieve.deep", 0, 1000);
         requireInt("ai.pro.retrieve.shallow", 0, 1000);

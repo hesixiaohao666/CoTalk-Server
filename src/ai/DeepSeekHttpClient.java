@@ -20,9 +20,11 @@ public class DeepSeekHttpClient implements DeepSeekClient {
 
     private final ServerConfig config;
     private final HttpClient httpClient;
+    private final AiJsonModePolicy jsonModePolicy;
 
     public DeepSeekHttpClient(ServerConfig config) {
         this.config = config;
+        this.jsonModePolicy = new AiJsonModePolicy(config.aiPro);
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(effectiveTimeoutMs()))
                 .build();
@@ -68,7 +70,22 @@ public class DeepSeekHttpClient implements DeepSeekClient {
                                                int maxTokens,
                                                boolean thinkingEnabled)
             throws Exception {
-        return request(messages, maxTokens, thinkingEnabled, true);
+        boolean jsonMode = jsonModePolicy.shouldUseJsonMode();
+        DeepSeekResult result = request(
+                messages, maxTokens, thinkingEnabled, jsonMode);
+        if (jsonMode) {
+            if (result.isEmptyContent()) {
+                jsonModePolicy.onBlank();
+            } else {
+                jsonModePolicy.onSuccess();
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public boolean isJsonModeActive() {
+        return jsonModePolicy.shouldUseJsonMode();
     }
 
     @Override

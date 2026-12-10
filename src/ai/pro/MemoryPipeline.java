@@ -258,9 +258,11 @@ public class MemoryPipeline {
             List<AiMessage> request = extractor.buildMessages(windowMessages);
             int extractMaxTokens = config.getInt(
                     "ai.pro.extract.maxTokens");
+            boolean jsonModeRequested = client.isJsonModeActive();
             String raw = client.chatCompletion(
                     request, extractMaxTokens, false);
-            if (raw == null || raw.strip().isEmpty()) {
+            if (jsonModeRequested
+                    && (raw == null || raw.strip().isEmpty())) {
                 sink.reportError("AI 记忆抽取首次空响应，"
                         + "改用无 JSON 模式重试");
                 raw = client.chatCompletionWithoutJsonFormat(

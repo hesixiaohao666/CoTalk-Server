@@ -57,6 +57,14 @@ public interface DeepSeekClient {
     }
 
     /**
+     * 当前是否会对请求设置 response_format。
+     * 测试桩默认视为 JSON 模式。
+     */
+    default boolean isJsonModeActive() {
+        return true;
+    }
+
+    /**
      * 结构化抽取的空响应重试：不设置 response_format，
      * 但仍由提示词要求返回 JSON。
      */
