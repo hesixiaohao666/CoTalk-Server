@@ -162,8 +162,19 @@ public class DeepSeekHttpClient implements DeepSeekClient {
                         JsonUtil.stringify(body), StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<String> response = httpClient.send(
-                request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> response = HttpRetry.send(
+                httpClient,
+                request,
+                config.aiPro == null ? 2
+                        : config.aiPro.getInt("ai.pro.http.retryMax"),
+                config.aiPro == null ? 400L
+                        : config.aiPro.getInt("ai.pro.http.retryBaseMs"),
+                config.aiPro == null ? 4000L
+                        : config.aiPro.getInt(
+                        "ai.pro.http.retryMaxBackoffMs"),
+                config.aiPro == null ? 30000L
+                        : config.aiPro.getInt(
+                        "ai.pro.http.totalTimeoutMs"));
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             String detail = response.body() == null ? "" : response.body().trim();
             if (detail.length() > 300) {

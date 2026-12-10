@@ -44,6 +44,14 @@ public final class AiProConfigMeta {
                 "auto / on / off；auto 在空白响应后自动冷却");
         integer("json.cooldownMs", "JSON 模式冷却", GROUP_BASIC,
                 1000, 86400000, "毫秒", "默认 600000");
+        integer("http.retryMax", "HTTP 最大重试", GROUP_BASIC,
+                0, 5, "次", "默认 2，仅网络/429/5xx");
+        integer("http.retryBaseMs", "HTTP 重试基础间隔", GROUP_BASIC,
+                100, 60000, "毫秒", "默认 400");
+        integer("http.retryMaxBackoffMs", "HTTP 重试最大间隔", GROUP_BASIC,
+                100, 300000, "毫秒", "默认 4000");
+        integer("http.totalTimeoutMs", "HTTP 总预算", GROUP_BASIC,
+                1000, 300000, "毫秒", "默认 30000");
         integer("maxTokens", "AI maxTokens（高级）", GROUP_BASIC, 0,
                 Integer.MAX_VALUE, "",
                 "0 表示使用基础模型默认值");
@@ -56,6 +64,8 @@ public final class AiProConfigMeta {
                 "系统消息按概率触发 AI 主动回复", true);
         bool("trigger.images", "图片消息可触发回复", GROUP_BASIC,
                 "图片/表情消息按概率触发 AI 主动回复", true);
+        integer("trigger.pendingMax", "待回复队列上限", GROUP_BASIC,
+                1, 1000, "条", "默认 50，超限优先丢弃非强制触发");
         list("owner.names", "主人昵称", GROUP_BASIC,
                 "逗号分隔，可留空");
         bool("migrate.importHistory", "迁移历史消息", GROUP_BASIC,

@@ -1,5 +1,6 @@
 package ai.pro;
 
+import ai.HttpRetry;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -60,9 +61,13 @@ public class AiProSearchClient {
                         JsonUtil.stringify(body), StandardCharsets.UTF_8))
                 .build();
 
-        HttpResponse<String> response = httpClient.send(
+        HttpResponse<String> response = HttpRetry.send(
+                httpClient,
                 request,
-                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                config.aiPro.getInt("ai.pro.http.retryMax"),
+                config.aiPro.getInt("ai.pro.http.retryBaseMs"),
+                config.aiPro.getInt("ai.pro.http.retryMaxBackoffMs"),
+                config.aiPro.getInt("ai.pro.http.totalTimeoutMs"));
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IllegalStateException("搜索 API HTTP "
                     + response.statusCode());

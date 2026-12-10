@@ -4,9 +4,11 @@ import model.Member;
 import model.Message;
 import server.ServerConfig;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -54,10 +56,22 @@ public class DeepSeekAiResponder implements AiResponder {
         return thread;
     });
 
+    private static final class Trigger {
+        final String line;
+        final boolean mandatory;
+        final String msgId;
+
+        Trigger(String line, boolean mandatory, String msgId) {
+            this.line = line;
+            this.mandatory = mandatory;
+            this.msgId = msgId == null ? "" : msgId;
+        }
+    }
+
     private ScheduledFuture<?> pendingTask;
     private List<Message> pendingContext = Collections.emptyList();
-    private final List<String> pendingMessages = new ArrayList<>();
-    private boolean pendingMandatory;
+    private final ArrayDeque<Trigger> pendingTriggers = new ArrayDeque<>();
+    private final int maxPendingTriggers;
     private boolean inFlight;
     private volatile boolean closed;
     private volatile String lastTriggerPreview = "";
@@ -76,6 +90,10 @@ public class DeepSeekAiResponder implements AiResponder {
         this.client = client;
         this.sink = sink;
         this.imageResolver = imageResolver;
+        this.maxPendingTriggers = Math.max(1,
+                config.aiPro == null ? 50
+                        : config.aiPro.getInt(
+                        "ai.pro.trigger.pendingMax"));
         int configuredEmoji = config.aiPro == null
                 ? AiReplyParser.DEFAULT_MAX_CONSECUTIVE_EMOJI
                 : config.aiPro.getInt("ai.pro.emoji.maxConsecutive");
@@ -96,7 +114,7 @@ public class DeepSeekAiResponder implements AiResponder {
     }
 
     protected boolean isDirectMention(String content) {
-        return containsAny(content, directMentions);
+        return AiTextMatcher.containsAnyMention(content, directMentions);
     }
 
     /**
@@ -117,8 +135,10 @@ public class DeepSeekAiResponder implements AiResponder {
             return;
         }
         String content = message.content == null ? "" : message.content;
-        boolean mandatory = containsAny(content, directMentions);
-        boolean keyword = !mandatory && containsAny(content, keywords);
+        boolean mandatory = AiTextMatcher.containsAnyMention(
+                content, directMentions);
+        boolean keyword = !mandatory && AiTextMatcher.containsAnyKeyword(
+                content, keywords);
         boolean triggered = mandatory
                 || (keyword
                 ? hit(config.aiKeywordChance)
@@ -141,7 +161,7 @@ public class DeepSeekAiResponder implements AiResponder {
         if (line.length() > 500) {
             line = line.substring(0, 500) + "…";
         }
-        enqueueTrigger(line, mandatory, recentContext);
+        enqueueTrigger(line, mandatory, recentContext, message.msgUuid);
     }
 
     /**
@@ -163,6 +183,13 @@ public class DeepSeekAiResponder implements AiResponder {
     protected void enqueueTrigger(String line,
                                   boolean mandatory,
                                   List<Message> recentContext) {
+        enqueueTrigger(line, mandatory, recentContext, "");
+    }
+
+    protected void enqueueTrigger(String line,
+                                  boolean mandatory,
+                                  List<Message> recentContext,
+                                  String msgId) {
         if (closed || line == null || line.trim().isEmpty()) {
             return;
         }
@@ -173,16 +200,39 @@ public class DeepSeekAiResponder implements AiResponder {
             if (recentContext != null) {
                 pendingContext = new ArrayList<>(recentContext);
             }
-            pendingMessages.add(line);
-            if (mandatory) {
-                pendingMandatory = true;
+            if (pendingTriggers.size() >= maxPendingTriggers
+                    && !reserveTriggerSlot(mandatory)) {
+                return;
             }
+            pendingTriggers.addLast(new Trigger(line, mandatory, msgId));
             if (pendingTask != null) {
                 pendingTask.cancel(false);
             }
             pendingTask = scheduler.schedule(
                     this::dispatch, config.aiCooldownMs, TimeUnit.MILLISECONDS);
         }
+    }
+
+    /**
+     * 队列满时优先丢弃最旧的非强制触发；全部为强制触发时再丢最旧一条。
+     */
+    private boolean reserveTriggerSlot(boolean incomingMandatory) {
+        Iterator<Trigger> iterator = pendingTriggers.iterator();
+        while (iterator.hasNext()) {
+            Trigger trigger = iterator.next();
+            if (!trigger.mandatory) {
+                iterator.remove();
+                sink.reportError("AI 待回复队列已满，丢弃最旧的非强制触发");
+                return true;
+            }
+        }
+        if (incomingMandatory) {
+            pendingTriggers.removeFirst();
+            sink.reportError("AI 待回复队列已满，丢弃最旧的强制触发");
+            return true;
+        }
+        sink.reportError("AI 待回复队列已满，丢弃新的非强制触发");
+        return false;
     }
 
     @Override
@@ -198,8 +248,7 @@ public class DeepSeekAiResponder implements AiResponder {
                 pendingTask.cancel(false);
                 pendingTask = null;
             }
-            pendingMessages.clear();
-            pendingMandatory = false;
+            pendingTriggers.clear();
             pendingContext = Collections.emptyList();
         }
         scheduler.shutdownNow();
@@ -209,34 +258,55 @@ public class DeepSeekAiResponder implements AiResponder {
     private void dispatch() {
         List<Message> context;
         List<String> mergedMessages;
+        Set<String> triggerMsgIds;
         boolean mandatory;
         synchronized (lock) {
             if (closed) {
                 return;
             }
             pendingTask = null;
-            if (inFlight || pendingMessages.isEmpty()) {
+            if (inFlight || pendingTriggers.isEmpty()) {
                 // 请求进行中收到的消息先留在 pending，等本轮结束后合并再发。
                 return;
             }
             inFlight = true;
             context = pendingContext;
             pendingContext = Collections.emptyList();
-            mergedMessages = new ArrayList<>(pendingMessages);
-            pendingMessages.clear();
-            mandatory = pendingMandatory;
-            pendingMandatory = false;
+            List<Trigger> batch = new ArrayList<>(pendingTriggers);
+            pendingTriggers.clear();
+            mergedMessages = new ArrayList<>(batch.size());
+            triggerMsgIds = new HashSet<>();
+            mandatory = false;
+            for (Trigger trigger : batch) {
+                mergedMessages.add(trigger.line);
+                mandatory |= trigger.mandatory;
+                if (!trigger.msgId.isEmpty()) {
+                    triggerMsgIds.add(trigger.msgId);
+                }
+            }
         }
-        worker.execute(() -> respond(mergedMessages, context, mandatory));
+        final List<String> batchMessages = mergedMessages;
+        final List<Message> batchContext = context;
+        final boolean batchMandatory = mandatory;
+        final Set<String> batchIds = triggerMsgIds;
+        worker.execute(() -> respond(
+                batchMessages, batchContext, batchMandatory, batchIds));
     }
 
     private void respond(List<String> mergedMessages,
                          List<Message> context,
                          boolean mandatory) {
+        respond(mergedMessages, context, mandatory, Collections.emptySet());
+    }
+
+    private void respond(List<String> mergedMessages,
+                         List<Message> context,
+                         boolean mandatory,
+                         Set<String> triggerMsgIds) {
         lastTriggerPreview = triggerTopic(mergedMessages);
         try {
             List<AiMessage> request = buildRequestMessages(
-                    mergedMessages, context, mandatory);
+                    mergedMessages, context, mandatory, triggerMsgIds);
             List<AiMessage> activeRequest = request;
             boolean jsonModeRequested = client.isJsonModeActive();
             DeepSeekResult result;
@@ -565,7 +635,7 @@ public class DeepSeekAiResponder implements AiResponder {
     private void finishRequest() {
         synchronized (lock) {
             inFlight = false;
-            if (closed || pendingMessages.isEmpty() || pendingTask != null) {
+            if (closed || pendingTriggers.isEmpty() || pendingTask != null) {
                 return;
             }
             pendingTask = scheduler.schedule(
@@ -665,7 +735,25 @@ public class DeepSeekAiResponder implements AiResponder {
 
     private List<AiMessage> buildRequestMessages(List<String> mergedMessages,
                                                  List<Message> context,
-                                                 boolean mandatory) {
+                                                 boolean mandatory,
+                                                 Set<String> triggerMsgIds) {
+        if (triggerMsgIds == null) {
+            triggerMsgIds = Collections.emptySet();
+        }
+        List<Message> cleanContext = new ArrayList<>();
+        if (context != null) {
+            for (Message item : context) {
+                if (item == null) {
+                    continue;
+                }
+                if (item.msgUuid != null
+                        && triggerMsgIds.contains(item.msgUuid)) {
+                    continue;
+                }
+                cleanContext.add(item);
+            }
+        }
+        context = cleanContext;
         List<AiMessage> result = new ArrayList<>();
         result.add(new AiMessage("system", buildSystemPrompt()));
         result.addAll(buildExtraUserMessages(mergedMessages, context));
@@ -795,19 +883,6 @@ public class DeepSeekAiResponder implements AiResponder {
         String content = message.content;
         return content.contains("加入了群聊")
                 || content.contains("离开了群聊");
-    }
-
-    private static boolean containsAny(String content, List<String> keywords) {
-        if (content == null || content.isEmpty() || keywords.isEmpty()) {
-            return false;
-        }
-        String lower = content.toLowerCase(Locale.ROOT);
-        for (String keyword : keywords) {
-            if (lower.contains(keyword.toLowerCase(Locale.ROOT))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static List<String> directMentions(List<String> configured,

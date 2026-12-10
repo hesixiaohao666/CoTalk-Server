@@ -207,7 +207,7 @@ public class AiProResponder extends DeepSeekAiResponder {
             return;
         }
         enqueueTrigger("[系统] " + message.content.trim(), false,
-                recentContext());
+                recentContext(), message.msgUuid);
     }
 
     @Override

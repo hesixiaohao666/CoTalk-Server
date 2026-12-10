@@ -20,11 +20,16 @@ public final class AiProConfig {
         put("ai.pro.timeoutMs", "0");
         put("ai.pro.json.mode", "auto");
         put("ai.pro.json.cooldownMs", "600000");
+        put("ai.pro.http.retryMax", "2");
+        put("ai.pro.http.retryBaseMs", "400");
+        put("ai.pro.http.retryMaxBackoffMs", "4000");
+        put("ai.pro.http.totalTimeoutMs", "30000");
         put("ai.pro.prompt.contextMessages", "10");
         put("ai.pro.time.enabled", "true");
         put("ai.pro.time.timezone", "");
         put("ai.pro.trigger.systemMessages", "true");
         put("ai.pro.trigger.images", "true");
+        put("ai.pro.trigger.pendingMax", "50");
         put("ai.pro.owner.names", "");
         put("ai.pro.migrate.importHistory", "false");
 
@@ -276,6 +281,11 @@ public final class AiProConfig {
                     "ai.pro.json.mode 只支持 auto/on/off");
         }
         requireInt("ai.pro.json.cooldownMs", 1000, 86_400_000);
+        requireInt("ai.pro.trigger.pendingMax", 1, 1000);
+        requireInt("ai.pro.http.retryMax", 0, 5);
+        requireInt("ai.pro.http.retryBaseMs", 100, 60000);
+        requireInt("ai.pro.http.retryMaxBackoffMs", 100, 300000);
+        requireInt("ai.pro.http.totalTimeoutMs", 1000, 300000);
 
         requireInt("ai.pro.retrieve.deep", 0, 1000);
         requireInt("ai.pro.retrieve.shallow", 0, 1000);
