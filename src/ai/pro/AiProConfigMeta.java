@@ -52,6 +52,12 @@ public final class AiProConfigMeta {
                 100, 300000, "毫秒", "默认 4000");
         integer("http.totalTimeoutMs", "HTTP 总预算", GROUP_BASIC,
                 1000, 300000, "毫秒", "默认 30000");
+        integer("prep.memoryTimeoutMs", "前置记忆超时", GROUP_BASIC,
+                100, 60000, "毫秒", "默认 1500");
+        integer("prep.visionTimeoutMs", "前置图片超时", GROUP_BASIC,
+                100, 60000, "毫秒", "默认 5000");
+        integer("prep.totalTimeoutMs", "前置总预算", GROUP_BASIC,
+                1000, 120000, "毫秒", "默认 8000");
         integer("maxTokens", "AI maxTokens（高级）", GROUP_BASIC, 0,
                 Integer.MAX_VALUE, "",
                 "0 表示使用基础模型默认值");

@@ -3,6 +3,7 @@ package ai.pro;
 import ai.AiDisplayName;
 import ai.AiImageResolver;
 import ai.AiMessage;
+import ai.AiPreprocessResult;
 import ai.AiReplySink;
 import ai.DeepSeekAiResponder;
 import ai.DeepSeekClient;
@@ -38,6 +39,8 @@ public class AiProResponder extends DeepSeekAiResponder {
     private final AiTodoService todoService;
     private final AiProSearchService searchService;
     private final MessageService messageService;
+    private final AiImageResolver imageResolver;
+    private final AiPreprocessService preprocessService;
     private static final Pattern EMOJI_TOKEN = Pattern.compile(
             "\\[\\[emoji:([A-Za-z0-9_-]+)]]");
 
@@ -72,6 +75,7 @@ public class AiProResponder extends DeepSeekAiResponder {
         super(config, client, sink, imageResolver);
         this.coreMemoryStore = coreMemoryStore;
         this.messageService = messageService;
+        this.imageResolver = imageResolver;
         if (database != null && messageService != null) {
             this.memoryStore = new MemoryStore(database);
             this.indexManager = new MemoryIndexManager(memoryStore);
@@ -109,6 +113,9 @@ public class AiProResponder extends DeepSeekAiResponder {
                     config.aiPro, sink, memoryStore, indexManager,
                     emotionEngine, todoService, config.aiName);
             this.pipeline.start();
+            this.preprocessService = new AiPreprocessService(
+                    config.aiPro, sink, keywords, searchService,
+                    retriever, indexManager, memoryStore, imageResolver);
         } else {
             this.memoryStore = null;
             this.indexManager = null;
@@ -118,6 +125,7 @@ public class AiProResponder extends DeepSeekAiResponder {
             this.emojiService = null;
             this.searchService = null;
             this.pipeline = null;
+            this.preprocessService = null;
         }
     }
 
@@ -233,161 +241,15 @@ public class AiProResponder extends DeepSeekAiResponder {
     }
 
     @Override
-    protected List<AiMessage> buildExtraUserMessages(
-            List<String> mergedMessages,
-            List<Message> context) {
-        String query = buildQuery(mergedMessages, context);
-        if (query.trim().isEmpty()) {
-            return Collections.emptyList();
+    protected AiPreprocessResult preprocess(List<String> mergedMessages,
+                                            List<Message> context,
+                                            Set<String> selectedImageIds) {
+        if (preprocessService == null) {
+            return super.preprocess(
+                    mergedMessages, context, selectedImageIds);
         }
-
-        List<AiMessage> result = new ArrayList<>();
-        if (searchService != null) {
-            String triggerText = mergedMessages == null
-                    ? "" : String.join("\n", mergedMessages);
-            String searchQuery = buildSearchQuery(mergedMessages, context);
-            AiProSearchService.SearchOutcome search =
-                    searchService.searchIfNeeded(searchQuery, triggerText);
-            if (search.hasNotice()) {
-                try {
-                    sink.appendAiMessage(search.notice);
-                } catch (Exception e) {
-                    sink.reportError("AI 搜索额度提示发送失败："
-                            + e.getMessage());
-                }
-            }
-            if (search.hasInjection()) {
-                result.add(new AiMessage("user", search.injection));
-            }
-        }
-
-        if (retriever == null || indexManager == null
-                || memoryStore == null) {
-            return result;
-        }
-        Set<String> tags = queryTags(query);
-        long now = System.currentTimeMillis();
-        List<MemoryRetriever.Retrieved> retrieved = retriever.retrieve(
-                query, tags, config.aiPro, indexManager.get(), now);
-        if (retrieved.isEmpty() && asksAboutMemory(mergedMessages)) {
-            retrieved = retriever.important(indexManager.get(), 3);
-        }
-        if (retrieved.isEmpty()) {
-            return result;
-        }
-        Set<String> ids = new HashSet<>();
-        for (MemoryRetriever.Retrieved item : retrieved) {
-            ids.add(item.memory.memoryId);
-        }
-        try {
-            memoryStore.recordHits(ids, now, config.aiPro);
-        } catch (Exception e) {
-            sink.reportError("AI 更新记忆命中失败：" + e.getMessage());
-        }
-        String injection = MemoryRetriever.formatInjection(retrieved);
-        if (!injection.isEmpty()) {
-            result.add(new AiMessage("user", injection));
-        }
-        return result;
-    }
-
-    private String buildSearchQuery(List<String> mergedMessages,
-                                    List<Message> context) {
-        StringBuilder builder = new StringBuilder();
-        if (mergedMessages != null) {
-            for (String message : mergedMessages) {
-                if (message != null && !message.trim().isEmpty()) {
-                    builder.append(message.trim()).append('\n');
-                }
-            }
-        }
-        int limit = Math.max(1, config.aiPro.getInt(
-                "ai.pro.retrieve.queryContextMessages"));
-        if (context != null) {
-            int start = Math.max(0, context.size() - limit);
-            for (int i = start; i < context.size(); i++) {
-                Message message = context.get(i);
-                if (message == null || "system".equals(message.type)
-                        || AiDisplayName.isAi(message)) {
-                    continue;
-                }
-                String content = message.content == null
-                        ? "" : message.content.trim();
-                if (!content.isEmpty() && !"voice".equals(message.type)) {
-                    builder.append(content).append('\n');
-                }
-            }
-        }
-        return builder.toString();
-    }
-
-    private String buildQuery(List<String> mergedMessages,
-                              List<Message> context) {
-        StringBuilder builder = new StringBuilder();
-        if (mergedMessages != null) {
-            for (String message : mergedMessages) {
-                builder.append(message).append('\n');
-            }
-        }
-        int limit = Math.max(1, config.aiPro.getInt(
-                "ai.pro.retrieve.queryContextMessages"));
-        if (context != null) {
-            int start = Math.max(0, context.size() - limit);
-            for (int i = start; i < context.size(); i++) {
-                Message message = context.get(i);
-                if (message == null || "system".equals(message.type)) {
-                    continue;
-                }
-                String sender = AiDisplayName.of(message);
-                String content = message.content == null
-                        ? "" : message.content;
-                if ("image".equals(message.type)
-                        || "emoji".equals(message.type)) {
-                    content = mediaLabel(message) + " " + content;
-                } else if ("voice".equals(message.type)) {
-                    content = "[语音]";
-                }
-                builder.append(sender).append("：")
-                        .append(AiDisplayName.replyTag(message))
-                        .append(content).append('\n');
-            }
-        }
-        return builder.toString();
-    }
-
-    private static boolean asksAboutMemory(List<String> messages) {
-        if (messages == null || messages.isEmpty()) {
-            return false;
-        }
-        String[] markers = {
-                "记得", "还记得", "之前", "以前", "上次", "说过",
-                "记忆", "认识我", "忘了", "忘了没"
-        };
-        for (String message : messages) {
-            if (message == null) {
-                continue;
-            }
-            String value = message.toLowerCase(Locale.ROOT);
-            for (String marker : markers) {
-                if (value.contains(marker)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private Set<String> queryTags(String query) {
-        Set<String> tags = new HashSet<>();
-        String lower = query.toLowerCase(Locale.ROOT);
-        for (String keyword : keywords) {
-            if (keyword != null && !keyword.trim().isEmpty()
-                    && lower.contains(keyword.toLowerCase(Locale.ROOT))) {
-                tags.add(MemoryText.normalize(keyword)
-                        .toLowerCase(Locale.ROOT));
-            }
-        }
-        return tags;
+        return preprocessService.preprocess(
+                mergedMessages, context, selectedImageIds);
     }
 
     @Override
@@ -458,6 +320,9 @@ public class AiProResponder extends DeepSeekAiResponder {
         }
         if (emojiService != null) {
             emojiService.shutdown();
+        }
+        if (preprocessService != null) {
+            preprocessService.shutdown();
         }
         super.shutdown();
     }

@@ -24,6 +24,9 @@ public final class AiProConfig {
         put("ai.pro.http.retryBaseMs", "400");
         put("ai.pro.http.retryMaxBackoffMs", "4000");
         put("ai.pro.http.totalTimeoutMs", "30000");
+        put("ai.pro.prep.memoryTimeoutMs", "1500");
+        put("ai.pro.prep.visionTimeoutMs", "5000");
+        put("ai.pro.prep.totalTimeoutMs", "8000");
         put("ai.pro.prompt.contextMessages", "10");
         put("ai.pro.time.enabled", "true");
         put("ai.pro.time.timezone", "");
@@ -286,6 +289,9 @@ public final class AiProConfig {
         requireInt("ai.pro.http.retryBaseMs", 100, 60000);
         requireInt("ai.pro.http.retryMaxBackoffMs", 100, 300000);
         requireInt("ai.pro.http.totalTimeoutMs", 1000, 300000);
+        requireInt("ai.pro.prep.memoryTimeoutMs", 100, 60000);
+        requireInt("ai.pro.prep.visionTimeoutMs", 100, 60000);
+        requireInt("ai.pro.prep.totalTimeoutMs", 1000, 120000);
 
         requireInt("ai.pro.retrieve.deep", 0, 1000);
         requireInt("ai.pro.retrieve.shallow", 0, 1000);

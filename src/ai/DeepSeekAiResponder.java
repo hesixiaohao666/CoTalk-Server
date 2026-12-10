@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -671,7 +672,7 @@ public class DeepSeekAiResponder implements AiResponder {
         return message.fileMime.toLowerCase(Locale.ROOT).contains("gif");
     }
 
-    protected static String mediaLabel(Message message) {
+    public static String mediaLabel(Message message) {
         if (isGif(message)) {
             return "[GIF表情]";
         }
@@ -706,6 +707,30 @@ public class DeepSeekAiResponder implements AiResponder {
             List<String> mergedMessages,
             List<Message> context) {
         return Collections.emptyList();
+    }
+
+    /**
+     * 前置处理入口。Pro 覆盖为并行服务；基础实现保持同步回退。
+     */
+    protected AiPreprocessResult preprocess(List<String> mergedMessages,
+                                            List<Message> context,
+                                            Set<String> selectedImageIds) {
+        List<AiMessage> extra = buildExtraUserMessages(
+                mergedMessages, context);
+        Map<String, AiImagePart> images = new java.util.LinkedHashMap<>();
+        if (imageResolver != null && selectedImageIds != null) {
+            for (String fileId : selectedImageIds) {
+                try {
+                    AiImagePart image = imageResolver.resolve(fileId);
+                    if (image != null) {
+                        images.put(fileId, image);
+                    }
+                } catch (Exception e) {
+                    sink.reportError("AI 读取图片失败：" + e.getMessage());
+                }
+            }
+        }
+        return new AiPreprocessResult(extra, images, "");
     }
 
     /**
@@ -754,15 +779,30 @@ public class DeepSeekAiResponder implements AiResponder {
             }
         }
         context = cleanContext;
-        List<AiMessage> result = new ArrayList<>();
-        result.add(new AiMessage("system", buildSystemPrompt()));
-        result.addAll(buildExtraUserMessages(mergedMessages, context));
-
         int max = contextMessageLimit();
         int start = Math.max(0, context.size() - max);
         Set<String> selectedImageIds = config.aiVision
                 ? selectRecentImageIds(context, start)
                 : Collections.emptySet();
+        AiPreprocessResult preprocess;
+        try {
+            preprocess = preprocess(
+                    mergedMessages, context, selectedImageIds);
+        } catch (Exception e) {
+            sink.reportError("AI 前置处理回退：" + e.getMessage());
+            preprocess = AiPreprocessResult.empty();
+        }
+        if (!preprocess.searchNotice.trim().isEmpty()) {
+            try {
+                sink.appendAiMessage(preprocess.searchNotice);
+            } catch (Exception e) {
+                sink.reportError("AI 搜索额度提示发送失败："
+                        + e.getMessage());
+            }
+        }
+        List<AiMessage> result = new ArrayList<>();
+        result.add(new AiMessage("system", buildSystemPrompt()));
+        result.addAll(preprocess.extraUserMessages);
         int lastJoinLeave = config.aiSystemMessages
                 ? lastJoinLeaveIndex(context, start)
                 : -1;
@@ -805,17 +845,11 @@ public class DeepSeekAiResponder implements AiResponder {
                     continue;
                 }
                 List<AiImagePart> images = new ArrayList<>();
-                if (message.fileId != null
-                        && selectedImageIds.contains(message.fileId)
-                        && imageResolver != null) {
-                    try {
-                        AiImagePart image = imageResolver.resolve(message.fileId);
-                        if (image != null) {
-                            images.add(image);
-                        }
-                    } catch (Exception e) {
-                        sink.reportError("AI 读取图片失败："
-                                + e.getMessage());
+                if (message.fileId != null) {
+                    AiImagePart image = preprocess.imagesByFileId.get(
+                            message.fileId);
+                    if (image != null) {
+                        images.add(image);
                     }
                 }
                 result.add(new AiMessage("user", text.toString(), images));
