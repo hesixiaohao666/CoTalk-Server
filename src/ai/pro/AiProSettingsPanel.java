@@ -34,6 +34,9 @@ public class AiProSettingsPanel extends JPanel {
     private List<AiEmoji> emojis;
     private final JTextArea corePrompt = new JTextArea(6, 40);
     private final JTextArea redlines = new JTextArea(8, 40);
+    private final JButton optimizeButton = new JButton("一键优化记忆");
+    private final JProgressBar optimizeProgress = new JProgressBar();
+    private final JLabel optimizeStatus = new JLabel(" ");
 
     public AiProSettingsPanel(Window owner, AiProAdminService admin) {
         this(owner, admin, null);
@@ -121,6 +124,7 @@ public class AiProSettingsPanel extends JPanel {
         clear.addActionListener(e -> clearMemoryLayer());
         export.addActionListener(e -> exportMemories());
         importButton.addActionListener(e -> importMemories());
+        optimizeButton.addActionListener(e -> optimizeMemories());
         top.add(refresh);
         top.add(add);
         top.add(edit);
@@ -129,9 +133,66 @@ public class AiProSettingsPanel extends JPanel {
         top.add(clear);
         top.add(export);
         top.add(importButton);
-        panel.add(top, BorderLayout.NORTH);
+        top.add(optimizeButton);
+
+        optimizeProgress.setStringPainted(true);
+        optimizeProgress.setVisible(false);
+        JPanel progressPanel = new JPanel(new BorderLayout(8, 0));
+        progressPanel.add(optimizeStatus, BorderLayout.WEST);
+        progressPanel.add(optimizeProgress, BorderLayout.CENTER);
+
+        JPanel header = new JPanel(new BorderLayout(4, 4));
+        header.add(top, BorderLayout.NORTH);
+        header.add(progressPanel, BorderLayout.SOUTH);
+        panel.add(header, BorderLayout.NORTH);
         panel.add(new JScrollPane(memoryTable), BorderLayout.CENTER);
         return panel;
+    }
+
+    private void optimizeMemories() {
+        if (admin.isMemoryOptimizationRunning()) {
+            JOptionPane.showMessageDialog(owner,
+                    "已有记忆优化任务在运行", "提示",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        optimizeButton.setEnabled(false);
+        optimizeProgress.setVisible(true);
+        optimizeProgress.setIndeterminate(true);
+        optimizeStatus.setText("正在优化记忆…");
+        try {
+            admin.optimizeMemories(
+                    progress -> SwingUtilities.invokeLater(() -> {
+                        optimizeProgress.setIndeterminate(false);
+                        optimizeProgress.setMaximum(
+                                Math.max(1, progress.total));
+                        optimizeProgress.setValue(progress.processed);
+                        optimizeStatus.setText(progress.phase + " "
+                                + progress.processed + "/" + progress.total);
+                    }),
+                    message -> SwingUtilities.invokeLater(
+                            () -> optimizeStatus.setText(message))
+            ).whenComplete((ignored, error) ->
+                    SwingUtilities.invokeLater(() -> {
+                        optimizeButton.setEnabled(true);
+                        optimizeProgress.setIndeterminate(false);
+                        if (error != null) {
+                            optimizeStatus.setText("优化失败");
+                            JOptionPane.showMessageDialog(owner,
+                                    error.getMessage(), "记忆优化失败",
+                                    JOptionPane.ERROR_MESSAGE);
+                        } else {
+                            optimizeStatus.setText("记忆优化完成");
+                            refreshAll();
+                        }
+                    }));
+        } catch (Exception e) {
+            optimizeButton.setEnabled(true);
+            optimizeProgress.setVisible(false);
+            optimizeStatus.setText("优化失败");
+            JOptionPane.showMessageDialog(owner, e.getMessage(),
+                    "记忆优化失败", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private JPanel buildTodoTab() {

@@ -24,6 +24,7 @@ public class AiProAdminService {
     private final AiEmojiStore emojiStore;
     private final EmotionStore emotionStore;
     private final Consumer<String> logger;
+    private final MemoryOptimizationService optimizationService;
     private volatile Runnable indexRebuilder;
     private volatile Runnable emotionResetter;
     private volatile AiEmojiService emojiService;
@@ -42,6 +43,14 @@ public class AiProAdminService {
                 database, Paths.get("data", "ai-pro", "emoji"));
         this.emotionStore = new EmotionStore(database);
         this.logger = logger == null ? message -> { } : logger;
+        this.optimizationService = new MemoryOptimizationService(
+                memoryStore, config.aiPro, this.logger::accept,
+                () -> {
+                    Runnable rebuilder = indexRebuilder;
+                    if (rebuilder != null) {
+                        rebuilder.run();
+                    }
+                });
     }
 
     public void setEmojiService(AiEmojiService emojiService) {
@@ -50,6 +59,20 @@ public class AiProAdminService {
 
     public void setIndexRebuilder(Runnable indexRebuilder) {
         this.indexRebuilder = indexRebuilder;
+    }
+
+    public java.util.concurrent.CompletableFuture<Void> optimizeMemories(
+            Consumer<MemoryOptimizationService.Progress> progress,
+            Consumer<String> log) {
+        return optimizationService.start(progress, log);
+    }
+
+    public boolean isMemoryOptimizationRunning() {
+        return optimizationService.isRunning();
+    }
+
+    public void shutdown() {
+        optimizationService.shutdown();
     }
 
     public void setEmotionResetter(Runnable emotionResetter) {

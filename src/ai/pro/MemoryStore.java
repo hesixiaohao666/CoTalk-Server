@@ -194,6 +194,31 @@ public class MemoryStore {
     }
 
     /**
+     * 一键优化：同时更新层、重要度、冗余度、TTL 与更新时间。
+     */
+    public void updateOptimized(Memory memory) throws SQLException {
+        synchronized (database) {
+            Connection connection = database.connection();
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE ai_memory SET layer = ?, importance = ?, "
+                            + "redundancy = ?, expires_at = ?, updated_at = ? "
+                            + "WHERE memory_id = ?")) {
+                statement.setString(1, memory.layer.dbValue);
+                statement.setDouble(2, memory.importance);
+                statement.setDouble(3, memory.redundancy);
+                if (memory.expiresAt == null) {
+                    statement.setNull(4, Types.INTEGER);
+                } else {
+                    statement.setLong(4, memory.expiresAt);
+                }
+                statement.setLong(5, memory.updatedAt);
+                statement.setString(6, memory.memoryId);
+                statement.executeUpdate();
+            }
+        }
+    }
+
+    /**
      * 检索命中：同一批次同一 memory 只更新一次。
      */
     public void recordHits(Collection<String> memoryIds,

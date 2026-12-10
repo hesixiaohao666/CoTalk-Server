@@ -81,18 +81,18 @@ public final class AiProConfig {
         put("ai.pro.retrieve.w.tag", "0.12");
         put("ai.pro.retrieve.w.recency", "0.08");
 
-        put("ai.pro.cacheToShallow.importance", "0.65");
+        put("ai.pro.cacheToShallow.importance", "0.55");
         put("ai.pro.cacheToShallow.hits", "2");
-        put("ai.pro.shallowToDeep.importance", "0.75");
+        put("ai.pro.shallowToDeep.importance", "0.62");
         put("ai.pro.shallowToDeep.stableDays", "7");
-        put("ai.pro.shallowToDeep.hits", "3");
+        put("ai.pro.shallowToDeep.hits", "6");
         put("ai.pro.deepToShallow.importance", "0.45");
         put("ai.pro.deepToShallow.idleDays", "30");
-        put("ai.pro.score.w.explicit", "0.30");
-        put("ai.pro.score.w.access", "0.20");
+        put("ai.pro.score.w.explicit", "0.20");
+        put("ai.pro.score.w.access", "0.25");
         put("ai.pro.score.w.trust", "0.20");
         put("ai.pro.score.w.freshness", "0.15");
-        put("ai.pro.score.w.task", "0.10");
+        put("ai.pro.score.w.task", "0.15");
         put("ai.pro.score.w.emotion", "0.05");
         put("ai.pro.evict.w.importance", "0.35");
         put("ai.pro.evict.w.unaccessed", "0.25");
@@ -174,6 +174,56 @@ public final class AiProConfig {
             }
             values.setProperty(key, value);
         }
+        migrateLegacyScoringDefaults(source);
+    }
+
+    /**
+     * v0.4.3 的默认评分值存在“普通记忆无法晋升”的算术问题。
+     * 仅当配置仍是旧默认值时迁移；用户自定义值保留。
+     */
+    private void migrateLegacyScoringDefaults(Properties source) {
+        if (source == null) {
+            return;
+        }
+        String version = source.getProperty(
+                "ai.pro.memory.algorithmVersion", "").trim();
+        if (!version.isEmpty()) {
+            try {
+                if (Integer.parseInt(version) >= 2) {
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+                // 非法版本按旧配置迁移
+            }
+        }
+        boolean migrated = false;
+        migrated |= migrate(source, "ai.pro.cacheToShallow.importance",
+                "0.65", "0.55");
+        migrated |= migrate(source, "ai.pro.shallowToDeep.importance",
+                "0.75", "0.62");
+        migrated |= migrate(source, "ai.pro.shallowToDeep.hits",
+                "3", "6");
+        migrated |= migrate(source, "ai.pro.score.w.explicit",
+                "0.30", "0.20");
+        migrated |= migrate(source, "ai.pro.score.w.access",
+                "0.20", "0.25");
+        migrated |= migrate(source, "ai.pro.score.w.task",
+                "0.10", "0.15");
+        if (migrated) {
+            values.setProperty("ai.pro.memory.algorithmVersion", "2");
+        }
+    }
+
+    private boolean migrate(Properties source,
+                            String key,
+                            String oldValue,
+                            String newValue) {
+        String current = source.getProperty(key, "").trim();
+        if (oldValue.equals(current)) {
+            values.setProperty(key, newValue);
+            return true;
+        }
+        return false;
     }
 
     public static Properties defaultProperties() {

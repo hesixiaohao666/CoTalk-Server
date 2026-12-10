@@ -191,6 +191,8 @@ public final class HeadlessCommandProcessor {
         log("  ai memory search <text>");
         log("  ai memory archive|restore <id>");
         log("  ai memory delete <id>");
+        log("  ai memory optimize            一键重算记忆层与重要度");
+        log("  ai optimize                   等价于 ai memory optimize");
         log("  ai emojis [limit]");
         log("  ai emoji approve|reject <id>");
         log("  ai emoji tag <id>             重新生成 AI 标签");
@@ -584,6 +586,9 @@ public final class HeadlessCommandProcessor {
             case "memory":
                 memory(admin, parts);
                 return;
+            case "optimize":
+                optimize(admin);
+                return;
             case "emojis":
                 emojis(admin, parts);
                 return;
@@ -615,7 +620,7 @@ public final class HeadlessCommandProcessor {
                 String suggestion = suggest(sub,
                         "stats", "memories", "memory", "emojis", "emoji",
                         "clear", "export", "import", "todos", "todo",
-                        "emotion", "search", "prompt");
+                        "emotion", "search", "prompt", "optimize");
                 log("未知 AI 命令：" + sub
                         + (suggestion == null ? "" : "，是否想输入 ai "
                         + suggestion));
@@ -697,8 +702,33 @@ public final class HeadlessCommandProcessor {
                     log("已删除记忆：" + value);
                 }, "删除记忆 " + value);
                 return;
+            case "optimize":
+                optimize(admin);
+                return;
             default:
-                log("用法：ai memory search|archive|restore|delete <...>");
+                log("用法：ai memory search|archive|restore|delete|optimize <...>");
+        }
+    }
+
+    private void optimize(AiProAdminService admin) {
+        try {
+            log("开始记忆优化…");
+            java.util.concurrent.CompletableFuture<Void> future =
+                    admin.optimizeMemories(
+                            progress -> log("优化进度："
+                                    + progress.processed + "/"
+                                    + progress.total
+                                    + "（" + progress.phase + "）"),
+                            this::log);
+            future.join();
+            log("记忆优化完成");
+        } catch (Exception e) {
+            Throwable cause = e;
+            while (cause.getCause() != null
+                    && cause != cause.getCause()) {
+                cause = cause.getCause();
+            }
+            log("记忆优化失败：" + cause.getMessage());
         }
     }
 
