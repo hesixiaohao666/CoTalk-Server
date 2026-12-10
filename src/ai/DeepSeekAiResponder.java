@@ -259,7 +259,12 @@ public class DeepSeekAiResponder implements AiResponder {
                 sink.reportError("AI 空响应诊断：jsonMode="
                         + jsonModeRequested
                         + "，blankKind=" + result.blankKind()
-                        + "，requestId=" + safe(result.requestId));
+                        + "，requestId=" + safe(result.requestId)
+                        + "，messages=" + activeRequest.size()
+                        + "，promptChars=" + promptChars(activeRequest)
+                        + "，images=" + imageCount(activeRequest)
+                        + "，model=" + safe(config.aiModel)
+                        + "，baseUrl=" + safe(config.aiBaseUrl));
                 // 若本次使用了 JSON 模式，先用无 response_format 的
                 // 结构化请求争取保留 actions；仍空白再走自然语言恢复。
                 if (jsonModeRequested) {
@@ -429,6 +434,27 @@ public class DeepSeekAiResponder implements AiResponder {
 
     private static String safe(String value) {
         return value == null || value.trim().isEmpty() ? "-" : value.trim();
+    }
+
+    private static int promptChars(List<AiMessage> messages) {
+        int total = 0;
+        for (AiMessage message : messages) {
+            if (message != null) {
+                total += message.content == null
+                        ? 0 : message.content.length();
+            }
+        }
+        return total;
+    }
+
+    private static int imageCount(List<AiMessage> messages) {
+        int total = 0;
+        for (AiMessage message : messages) {
+            if (message != null) {
+                total += message.images == null ? 0 : message.images.size();
+            }
+        }
+        return total;
     }
 
     private List<AiMessage> buildRetryMessages(List<AiMessage> request) {
