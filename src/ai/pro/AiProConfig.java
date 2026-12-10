@@ -43,6 +43,7 @@ public final class AiProConfig {
         put("ai.pro.layer.cooldownMs", "1800000");
         put("ai.pro.layer.maxMovesPerRound", "100");
         put("ai.pro.memory.maxAccessCount", "10000");
+        put("ai.pro.memory.algorithmVersion", "2");
 
         put("ai.pro.extract.maxPerRound", "3");
         put("ai.pro.extract.maxTokens", "800");
@@ -251,6 +252,7 @@ public final class AiProConfig {
         requireInt("ai.pro.layer.cooldownMs", 0, Integer.MAX_VALUE);
         requireInt("ai.pro.layer.maxMovesPerRound", 0, 100000);
         requireInt("ai.pro.memory.maxAccessCount", 1, Integer.MAX_VALUE);
+        requireInt("ai.pro.memory.algorithmVersion", 1, 1000);
 
         requireInt("ai.pro.extract.maxPerRound", 0, 100);
         requireInt("ai.pro.extract.maxTokens", 1, Integer.MAX_VALUE);

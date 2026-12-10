@@ -24,7 +24,7 @@ import java.util.Properties;
 public final class ServerConfigStore {
 
     public static final Path DEFAULT_PATH = Paths.get("config.properties");
-    public static final String CONFIG_VERSION = "4000";
+    public static final String CONFIG_VERSION = "4020";
 
     public static final class LoadResult {
         public final ServerConfig config;

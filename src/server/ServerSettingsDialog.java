@@ -448,7 +448,13 @@ public class ServerSettingsDialog extends JDialog {
                         + "数据存储：SQLite\n"
                         + "网络通信：TCP Socket (NDJSON)"), null);
         addRow(panel, row++, "更新日志", readOnlyArea(
-                "版本：0.4.3(beta)\n"
+                "版本：0.4.4(beta)\n"
+                        + "更新时间：2026-12-10\n"
+                        + "- 优化 AI 空响应诊断与兼容策略，减少重复无意义调用\n"
+                        + "- 优化 AI 前置处理、记忆层级、网络广播与服务关闭流程\n"
+                        + "- 移除待办功能，补充撤回消息与长期记忆的隐私同步\n"
+                        + "- 此次更新兼容 v0.4.0(beta)-v0.4.2(beta) 的客户端\n"
+                        + "版本：0.4.3(beta)\n"
                         + "更新时间：2026-11-29\n"
                         + "- 修复了一些已知问题，优化了服务端流畅与稳定性\n"
                         + "- 此次更新兼容 v0.4.0(beta)-v0.4.2(beta) 的客户端与服务端\n"

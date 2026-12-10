@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public final class AiProImportExport {
 
     public static final String FORMAT = "cotalk-ai-pro-memory";
-    public static final int VERSION = 4000;
+    public static final int VERSION = 4020;
     public static final long MAX_IMPORT_BYTES = 20L * 1024 * 1024;
 
     private static final Pattern MEMORY_ID =

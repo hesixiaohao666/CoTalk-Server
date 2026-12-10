@@ -14,7 +14,7 @@ import java.sql.Statement;
  */
 public class Database implements AutoCloseable {
 
-    private static final int SCHEMA_VERSION = 4000;
+    private static final int SCHEMA_VERSION = 4020;
 
     private final String path;
     private Connection connection;
@@ -211,6 +211,18 @@ public class Database implements AutoCloseable {
                 + "ON ai_memory(status, updated_at)");
         statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_memory_expires "
                 + "ON ai_memory(status, expires_at)");
+        // v4020：记忆来源消息，用于撤回/隐私生命周期同步。
+        statement.execute("CREATE TABLE IF NOT EXISTS ai_memory_source ("
+                + "memory_id TEXT NOT NULL, "
+                + "message_seq INTEGER NOT NULL, "
+                + "message_id TEXT, "
+                + "created_at INTEGER NOT NULL, "
+                + "PRIMARY KEY(memory_id, message_seq)"
+                + ")");
+        statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_memory_source_message "
+                + "ON ai_memory_source(message_seq, message_id)");
+        statement.execute("CREATE INDEX IF NOT EXISTS idx_ai_memory_source_memory "
+                + "ON ai_memory_source(memory_id)");
 
         statement.execute("CREATE TABLE IF NOT EXISTS ai_memory_audit ("
                 + "id INTEGER PRIMARY KEY AUTOINCREMENT, "

@@ -91,6 +91,8 @@ public final class AiProConfigMeta {
                 0, 100000, "条", "");
         integer("memory.maxAccessCount", "访问计数上限", GROUP_MEMORY,
                 1, Integer.MAX_VALUE, "次", "");
+        integer("memory.algorithmVersion", "记忆算法版本", GROUP_MEMORY,
+                1, 1000, "", "2 表示 v0.4.4 新评分与晋升规则");
 
         // 抽取、合并与检索
         integer("extract.maxPerRound", "每轮最多抽取", GROUP_EXTRACT,
