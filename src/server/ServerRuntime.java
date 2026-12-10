@@ -191,7 +191,11 @@ public final class ServerRuntime {
             chatServer = null;
         }
         aiResponder = null;
+        ai.pro.AiProAdminService admin = aiProAdminService;
         aiProAdminService = null;
+        if (admin != null) {
+            admin.shutdown();
+        }
         identityService = null;
         if (attachmentService != null) {
             attachmentService.shutdownMaintenance();

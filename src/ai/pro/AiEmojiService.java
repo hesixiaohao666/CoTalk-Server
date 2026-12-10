@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 /**
  * AI 表情标签、候选选择、token 校验与发送。
@@ -298,6 +299,11 @@ public class AiEmojiService {
     public void shutdown() {
         tagWorker.shutdownNow();
         tagInFlight.clear();
+        try {
+            tagWorker.awaitTermination(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void generateTags(AiEmoji emoji) {

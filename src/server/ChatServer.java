@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -71,6 +72,7 @@ public class ChatServer implements AiReplySink {
 
     private final Set<ClientHandler> handlers = ConcurrentHashMap.newKeySet();
     private final ExecutorService clientPool;
+    private final ExecutorService aiIoPool;
     private final AtomicInteger clientThreadIndex = new AtomicInteger();
     private final Map<String, PendingDisconnect> pendingDisconnects =
             new ConcurrentHashMap<>();
@@ -113,6 +115,14 @@ public class ChatServer implements AiReplySink {
                 });
         pool.allowCoreThreadTimeOut(true);
         this.clientPool = pool;
+        this.aiIoPool = new ThreadPoolExecutor(
+                1, 1, 60L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(256),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "cotalk-ai-io");
+                    thread.setDaemon(true);
+                    return thread;
+                });
     }
 
     public void setIdentityService(IdentityService identityService) {
@@ -567,9 +577,15 @@ public class ChatServer implements AiReplySink {
         }
 
         for (ClientHandler handler : new ArrayList<>(handlers)) {
-            handler.close();
+            handler.closeNow();
         }
         handlers.clear();
+        aiIoPool.shutdownNow();
+        try {
+            aiIoPool.awaitTermination(3, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         pendingScheduler.shutdownNow();
         try {
             pendingScheduler.awaitTermination(1, TimeUnit.SECONDS);
@@ -903,11 +919,17 @@ public class ChatServer implements AiReplySink {
         if (responder == null || !responder.isActive()) {
             return;
         }
-        try {
-            responder.onSystemMessage(message);
-        } catch (Exception e) {
-            events.onLog("AI 系统消息钩子异常：" + e.getMessage());
-        }
+        submitAiIo(() -> {
+            if (!running || roomService.getRoom().muteAll
+                    || !responder.isActive()) {
+                return;
+            }
+            try {
+                responder.onSystemMessage(message);
+            } catch (Exception e) {
+                events.onLog("AI 系统消息钩子异常：" + e.getMessage());
+            }
+        }, "系统消息");
     }
 
     public void onPokeAi(Member sender, Member target) {
@@ -918,11 +940,17 @@ public class ChatServer implements AiReplySink {
         if (responder == null || !responder.isActive()) {
             return;
         }
-        try {
-            responder.onPokeAi(sender, target);
-        } catch (Exception e) {
-            events.onLog("AI 拍一拍钩子异常：" + e.getMessage());
-        }
+        submitAiIo(() -> {
+            if (!running || roomService.getRoom().muteAll
+                    || !responder.isActive()) {
+                return;
+            }
+            try {
+                responder.onPokeAi(sender, target);
+            } catch (Exception e) {
+                events.onLog("AI 拍一拍钩子异常：" + e.getMessage());
+            }
+        }, "拍一拍");
     }
 
     public MessageService.RecallResult recallByMsgId(String msgId,
@@ -984,15 +1012,20 @@ public class ChatServer implements AiReplySink {
         if (responder == null || !responder.isActive()) {
             return;
         }
-        try {
-            responder.onMessage(
-                    sender,
-                    message,
-                    messageService.recent(config.aiMaxContext)
-            );
-        } catch (Exception e) {
-            events.onLog("AI 消息钩子异常：" + e.getMessage());
-        }
+        submitAiIo(() -> {
+            if (!running || roomService.getRoom().muteAll
+                    || !responder.isActive()) {
+                return;
+            }
+            try {
+                responder.onMessage(
+                        sender,
+                        message,
+                        messageService.recent(config.aiMaxContext));
+            } catch (Exception e) {
+                events.onLog("AI 消息钩子异常：" + e.getMessage());
+            }
+        }, "消息");
     }
 
     public void onEmojiMessage(Member sender, Message message) {
@@ -1000,10 +1033,26 @@ public class ChatServer implements AiReplySink {
         if (responder == null || !responder.isActive()) {
             return;
         }
+        submitAiIo(() -> {
+            if (!running || !responder.isActive()) {
+                return;
+            }
+            try {
+                responder.onEmojiMessage(sender, message);
+            } catch (Exception e) {
+                events.onLog("AI 表情收集钩子异常：" + e.getMessage());
+            }
+        }, "表情收集");
+    }
+
+    private void submitAiIo(Runnable task, String reason) {
+        if (!running || task == null) {
+            return;
+        }
         try {
-            responder.onEmojiMessage(sender, message);
-        } catch (Exception e) {
-            events.onLog("AI 表情收集钩子异常：" + e.getMessage());
+            aiIoPool.execute(task);
+        } catch (RejectedExecutionException e) {
+            events.onLog("AI I/O 队列已满，丢弃" + reason + "事件");
         }
     }
 

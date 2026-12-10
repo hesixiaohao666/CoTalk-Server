@@ -28,6 +28,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -40,6 +43,9 @@ import javax.crypto.spec.SecretKeySpec;
 public class ClientHandler implements Runnable {
 
     private static final int HANDSHAKE_TIMEOUT_MS = 5000;
+    private static final int SEND_QUEUE_CAPACITY = 256;
+    private static final AtomicInteger SEND_THREAD_INDEX =
+            new AtomicInteger();
 
     private enum State {
         CONNECTED,
@@ -57,7 +63,9 @@ public class ClientHandler implements Runnable {
     private final AttachmentService attachmentService;
     private final ServerConfig config;
     private String ip;
-    private final Object writeLock = new Object();
+    private final ArrayBlockingQueue<String> sendQueue =
+            new ArrayBlockingQueue<>(SEND_QUEUE_CAPACITY);
+    private volatile Thread sendThread;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final LinkedHashMap<String, Ack> recentAcks =
             new LinkedHashMap<String, Ack>(256, 0.75f, true) {
@@ -116,6 +124,7 @@ public class ClientHandler implements Runnable {
                     socket.getInputStream(), StandardCharsets.UTF_8));
             writer = new BufferedWriter(new OutputStreamWriter(
                     socket.getOutputStream(), StandardCharsets.UTF_8));
+            startSendThread();
 
             String line;
             while (!closed.get() && (line = reader.readLine()) != null) {
@@ -1601,26 +1610,43 @@ public class ClientHandler implements Runnable {
     }
 
     public void sendLine(String line) {
-        if (closed.get()) {
+        if (closed.get() || line == null) {
             return;
         }
-        boolean failed = false;
-        synchronized (writeLock) {
-            if (writer == null || closed.get()) {
-                return;
-            }
-            try {
-                writer.write(line);
-                writer.write('\n');
-                writer.flush();
-            } catch (IOException e) {
-                failed = true;
-            }
+        if (!sendQueue.offer(line)) {
+            server.getEvents().onLog("客户端发送队列已满，断开：" + ip);
+            closeNow();
         }
-        // 不在持有 writeLock 时 close：close 会广播给其他 handler，
-        // 两个 handler 同时失败时可能互相等待对方的写锁。
-        if (failed) {
-            close();
+    }
+
+    private void startSendThread() {
+        Thread thread = new Thread(this::sendLoop,
+                "cotalk-client-send-"
+                        + SEND_THREAD_INDEX.incrementAndGet());
+        thread.setDaemon(true);
+        sendThread = thread;
+        thread.start();
+    }
+
+    private void sendLoop() {
+        try {
+            while (!closed.get() || !sendQueue.isEmpty()) {
+                String line = sendQueue.poll(1, TimeUnit.SECONDS);
+                if (line == null) {
+                    continue;
+                }
+                BufferedWriter current = writer;
+                if (current == null) {
+                    break;
+                }
+                current.write(line);
+                current.write('\n');
+                current.flush();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException e) {
+            closeNow();
         }
     }
 
@@ -1645,8 +1671,37 @@ public class ClientHandler implements Runnable {
     }
 
     public void close() {
+        close(true);
+    }
+
+    public void closeNow() {
+        close(false);
+    }
+
+    private void close(boolean drain) {
         if (!closed.compareAndSet(false, true)) {
             return;
+        }
+
+        Thread sender = sendThread;
+        if (!drain) {
+            sendQueue.clear();
+        } else if (sender != null
+                && sender != Thread.currentThread()) {
+            long deadline = System.currentTimeMillis() + 200L;
+            while (!sendQueue.isEmpty()
+                    && System.currentTimeMillis() < deadline
+                    && !Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(10L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        if (sender != null) {
+            sender.interrupt();
         }
 
         boolean wasJoined = joined;
