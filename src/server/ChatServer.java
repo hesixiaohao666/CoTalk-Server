@@ -515,20 +515,24 @@ public class ChatServer implements AiReplySink {
         serverSocket.bind(new InetSocketAddress(config.port));
         running = true;
 
-        acceptThread = new Thread(this::acceptLoop, "cotalk-accept");
+        ServerSocket listener = serverSocket;
+        acceptThread = new Thread(() -> acceptLoop(listener), "cotalk-accept");
         acceptThread.start();
 
         events.onStatusChanged("运行中");
     }
 
-    private void acceptLoop() {
+    private void acceptLoop(ServerSocket listener) {
         while (running) {
+            Socket socket = null;
             try {
-                Socket socket = serverSocket.accept();
+                socket = listener.accept();
+                if (!running) {
+                    break;
+                }
                 if (handlers.size() >= config.maxClients) {
                     events.onLog("拒绝连接：在线连接数已达上限 "
                             + config.maxClients);
-                    socket.close();
                     continue;
                 }
                 socket.setTcpNoDelay(true);
@@ -539,6 +543,7 @@ public class ChatServer implements AiReplySink {
                 handlers.add(handler);
                 try {
                     clientPool.execute(handler);
+                    socket = null; // 由 ClientHandler 接管
                 } catch (RejectedExecutionException e) {
                     handlers.remove(handler);
                     handler.close();
@@ -547,6 +552,14 @@ public class ChatServer implements AiReplySink {
             } catch (IOException e) {
                 if (running) {
                     events.onError("接受连接失败", e);
+                }
+            } finally {
+                if (socket != null) {
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                        // 未交给连接线程的套接字由监听线程关闭。
+                    }
                 }
             }
         }

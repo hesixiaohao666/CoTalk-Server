@@ -12,10 +12,8 @@ import protocol.Protocol;
 import store.ConnectionLogStore;
 import util.JsonUtil;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -56,6 +54,7 @@ public class ClientHandler implements Runnable {
 
     private final Socket socket;
     private final ChatServer server;
+    private final ModerationHandler moderation;
     private final RoomService roomService;
     private final ConnectionLogStore connectionLogStore;
     private final MessageService messageService;
@@ -75,7 +74,6 @@ public class ClientHandler implements Runnable {
                 }
             };
 
-    private BufferedReader reader;
     private BufferedWriter writer;
     private volatile boolean joined;
     private volatile boolean kicked;
@@ -104,6 +102,7 @@ public class ClientHandler implements Runnable {
                          ServerConfig config) {
         this.socket = socket;
         this.server = server;
+        this.moderation = new ModerationHandler(server, config, this::send);
         this.roomService = roomService;
         this.connectionLogStore = connectionLogStore;
         this.messageService = messageService;
@@ -120,8 +119,7 @@ public class ClientHandler implements Runnable {
     public void run() {
         try {
             socket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
-            reader = new BufferedReader(new InputStreamReader(
-                    socket.getInputStream(), StandardCharsets.UTF_8));
+            FrameReader reader = new FrameReader(socket.getInputStream(), config.avatarMaxBytes);
             writer = new BufferedWriter(new OutputStreamWriter(
                     socket.getOutputStream(), StandardCharsets.UTF_8));
             startSendThread();
@@ -137,10 +135,17 @@ public class ClientHandler implements Runnable {
                             "帧格式错误", null));
                     continue;
                 }
-                if (!handleFrame(frame)) {
-                    break;
+                try {
+                    if (!handleFrame(frame)) {
+                        break;
+                    }
+                } catch (InvalidNumber invalid) {
+                    send(Protocol.error(Protocol.ERR_INVALID_INPUT,
+                            "数字字段格式错误", optString(frame, "reqId", "")));
                 }
             }
+        } catch (FrameReader.TooLarge e) {
+            send(Protocol.error(Protocol.ERR_INVALID_FRAME, "请求数据过大", null));
         } catch (SocketTimeoutException e) {
             if (state == State.CONNECTED) {
                 send(Protocol.error(Protocol.ERR_HELLO_TIMEOUT,
@@ -168,10 +173,44 @@ public class ClientHandler implements Runnable {
         }
     }
 
+    private static final class InvalidNumber extends RuntimeException {}
+
+    private static long longField(JsonObject data, String key, long fallback) {
+        if (!data.has(key)) {
+            return fallback;
+        }
+        if (!data.get(key).isJsonPrimitive()) {
+            throw new InvalidNumber();
+        }
+        try {
+            // 合法的 JSON 数字允许小数或指数写法，但不能截断小数或溢出回绕。
+            if (data.getAsJsonPrimitive(key).isNumber()) {
+                return data.get(key).getAsBigDecimal().longValueExact();
+            }
+            return Long.parseLong(data.get(key).getAsString());
+        } catch (NumberFormatException | ArithmeticException invalid) {
+            throw new InvalidNumber();
+        }
+    }
+
+    private static int intField(JsonObject data, String key, int fallback) {
+        long value = longField(data, key, fallback);
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw new InvalidNumber();
+        }
+        return (int) value;
+    }
+
+    private static int versionField(JsonObject data, String key) {
+        try {
+            return intField(data, key, -1);
+        } catch (InvalidNumber invalid) {
+            return -1;
+        }
+    }
+
     private boolean handleFrame(JsonObject frame) {
-        int version = frame.has("v") && frame.get("v").isJsonPrimitive()
-                ? frame.get("v").getAsInt()
-                : -1;
+        int version = versionField(frame, "v");
         String type = optString(frame, "type", "");
         String reqId = optString(frame, "reqId", "");
 
@@ -256,13 +295,13 @@ public class ClientHandler implements Runnable {
                 handleExitRoom(data, reqId);
                 return !closed.get();
             case Protocol.ADMIN_MUTE_REQ:
-                handleAdminMute(data, reqId);
+                moderation.handleAdminMute(member, data, reqId);
                 return true;
             case Protocol.ROOM_MUTE_ALL_REQ:
-                handleRoomMuteAll(data, reqId);
+                moderation.handleRoomMuteAll(member, data, reqId);
                 return true;
             case Protocol.ADMIN_ANNOUNCEMENT_REQ:
-                handleAdminAnnouncement(data, reqId);
+                moderation.handleAdminAnnouncement(member, data, reqId);
                 return true;
             case Protocol.ANNOUNCEMENT_ACK:
                 handleAnnouncementAck(data);
@@ -294,16 +333,16 @@ public class ClientHandler implements Runnable {
                 handlePoke(data, reqId);
                 return true;
             case Protocol.ROOM_ADMIN_UPDATE:
-                handleRoomAdminUpdate(data, reqId);
+                moderation.handleRoomAdminUpdate(member, data, reqId);
                 return true;
             case Protocol.ADMIN_JOIN_REQUESTS_REQ:
-                handleAdminJoinRequests(reqId);
+                moderation.handleAdminJoinRequests(member, reqId);
                 return true;
             case Protocol.ADMIN_JOIN_REVIEW_REQ:
-                handleAdminJoinReview(data, reqId);
+                moderation.handleAdminJoinReview(member, data, reqId);
                 return true;
             case Protocol.ADMIN_KICK_REQ:
-                handleAdminKick(data, reqId);
+                moderation.handleAdminKick(member, data, reqId);
                 return true;
             default:
                 send(Protocol.error(Protocol.ERR_UNSUPPORTED,
@@ -313,10 +352,7 @@ public class ClientHandler implements Runnable {
     }
 
     private boolean handleHello(JsonObject data, String reqId) {
-        int clientVersionCode = data.has("clientVersionCode")
-                && data.get("clientVersionCode").isJsonPrimitive()
-                ? data.get("clientVersionCode").getAsInt()
-                : -1;
+        int clientVersionCode = versionField(data, "clientVersionCode");
         String clientVersionName = optString(data, "clientVersionName", "");
 
         if (!VersionPolicy.isClientVersionSupported(clientVersionCode)) {
@@ -894,9 +930,7 @@ public class ClientHandler implements Runnable {
                     "缺少 userId", reqId));
             return;
         }
-        int version = data.has("version") && data.get("version").isJsonPrimitive()
-                ? data.get("version").getAsInt()
-                : 0;
+        int version = intField(data, "version", 0);
         try {
             Avatar avatar = avatarService.load(userId, version);
             JsonObject response = new JsonObject();
@@ -1137,133 +1171,6 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private void handleRoomAdminUpdate(JsonObject data, String reqId) {
-        if (!config.adminEnabled) {
-            send(Protocol.error(Protocol.ERR_ADMIN_DISABLED,
-                    "服务端未启用管理员模式", reqId));
-            return;
-        }
-        if (member == null || !member.admin) {
-            send(Protocol.error(Protocol.ERR_ADMIN_FORBIDDEN,
-                    "仅管理员可以修改房间信息", reqId));
-            return;
-        }
-        ChatServer.RoomUpdateResult result = server.updateRoomInfo(
-                member,
-                optString(data, "name", ""),
-                optString(data, "announcement", ""),
-                optString(data, "avatar", "")
-        );
-        if (!result.success) {
-            send(Protocol.error(result.errorCode, result.message, reqId));
-        }
-    }
-
-    private void handleAdminJoinRequests(String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        IdentityService service = server.getIdentityService();
-        if (service == null) {
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    "身份服务未初始化", reqId));
-            return;
-        }
-        try {
-            JsonArray array = new JsonArray();
-            for (IdentityAccount account : service.pending(200)) {
-                JsonObject item = new JsonObject();
-                item.addProperty("identityId", account.id);
-                item.addProperty("username", account.username);
-                item.addProperty("nickname", account.nickname);
-                item.addProperty("admin", account.admin);
-                item.addProperty("requestedAt", account.createdAt);
-                array.add(item);
-            }
-            JsonObject data = new JsonObject();
-            data.add("requests", array);
-            send(Protocol.frame(
-                    Protocol.ADMIN_JOIN_REQUESTS_RES, reqId, data));
-        } catch (Exception e) {
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    "读取入群申请失败", reqId));
-        }
-    }
-
-    private void handleAdminJoinReview(JsonObject data, String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        String identityId = optString(data, "identityId", "");
-        boolean approve = data.has("approve")
-                && data.get("approve").getAsBoolean();
-        if (identityId.isEmpty()) {
-            send(Protocol.error(Protocol.ERR_INVALID_INPUT,
-                    "缺少 identityId", reqId));
-            return;
-        }
-        IdentityService service = server.getIdentityService();
-        if (service == null) {
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    "身份服务未初始化", reqId));
-            return;
-        }
-        try {
-            IdentityAccount account = approve
-                    ? service.approve(identityId, member.nickname)
-                    : service.reject(identityId, member.nickname);
-            if (approve && account != null) {
-                server.notifyIdentityApproved(account);
-            }
-            JsonObject response = new JsonObject();
-            response.addProperty("success", true);
-            response.addProperty("message", approve ? "已通过" : "已拒绝");
-            send(Protocol.frame(
-                    Protocol.ADMIN_JOIN_REVIEW_RES, reqId, response));
-        } catch (Exception e) {
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    e.getMessage() == null ? "审核失败" : e.getMessage(),
-                    reqId));
-        }
-    }
-
-    private void handleAdminKick(JsonObject data, String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        String identityId = optString(data, "identityId", "");
-        if (identityId.isEmpty()) {
-            send(Protocol.error(Protocol.ERR_INVALID_INPUT,
-                    "缺少 identityId", reqId));
-            return;
-        }
-        try {
-            IdentityAccount account = server.kickIdentity(
-                    identityId, member.nickname);
-            if (account == null) {
-                send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                        "用户不存在", reqId));
-                return;
-            }
-            JsonObject response = new JsonObject();
-            response.addProperty("success", true);
-            response.addProperty("message", "已移出群聊");
-            send(Protocol.frame(Protocol.ADMIN_KICK_RES, reqId, response));
-        } catch (Exception e) {
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    "移除用户失败", reqId));
-        }
-    }
-
-    private boolean adminAllowed(String reqId) {
-        if (!config.adminEnabled || member == null || !member.admin) {
-            send(Protocol.error(Protocol.ERR_ADMIN_FORBIDDEN,
-                    "当前不是管理员", reqId));
-            return false;
-        }
-        return true;
-    }
-
     private void handleRecallRequest(JsonObject data, String reqId) {
         if (!canSend(reqId)) {
             return;
@@ -1313,108 +1220,11 @@ public class ClientHandler implements Runnable {
         return true;
     }
 
-    private void handleAdminMute(JsonObject data, String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        String identityId = optString(data, "identityId", "");
-        boolean muted = data.has("muted")
-                && data.get("muted").getAsBoolean();
-        if (identityId.isEmpty()) {
-            send(Protocol.error(Protocol.ERR_INVALID_INPUT,
-                    "缺少 identityId", reqId));
-            return;
-        }
-        if (member != null && identityId.equals(member.id)) {
-            send(Protocol.error(Protocol.ERR_ADMIN_SELF,
-                    "不能禁言自己", reqId));
-            return;
-        }
-        try {
-            IdentityAccount target = server.getIdentityService()
-                    .findById(identityId);
-            if (target != null && target.admin) {
-                send(Protocol.error(Protocol.ERR_ADMIN_SELF,
-                        "不能禁言管理员", reqId));
-                return;
-            }
-            IdentityAccount account = server.setMuted(
-                    identityId, muted, member.nickname);
-            if (account == null) {
-                send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                        "用户不存在", reqId));
-                return;
-            }
-            JsonObject response = new JsonObject();
-            response.addProperty("success", true);
-            response.addProperty("message", muted ? "已禁言" : "已解除禁言");
-            send(Protocol.frame(Protocol.ADMIN_MUTE_RES, reqId, response));
-        } catch (Exception e) {
-            server.getEvents().onError("禁言操作失败", e);
-            send(Protocol.error(Protocol.ERR_ADMIN_REVIEW,
-                    "禁言操作失败", reqId));
-        }
-    }
-
-    private void handleRoomMuteAll(JsonObject data, String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        boolean muteAll = data.has("muteAll")
-                && data.get("muteAll").getAsBoolean();
-        if (!server.setMuteAll(muteAll, member.nickname)) {
-            send(Protocol.error(Protocol.ERR_ADMIN_DISABLED,
-                    "管理员模式未启用", reqId));
-            return;
-        }
-        JsonObject response = new JsonObject();
-        response.addProperty("success", true);
-        response.addProperty("muteAll", muteAll);
-        send(Protocol.frame(Protocol.ROOM_MUTE_ALL_RES, reqId, response));
-    }
-
-    private void handleAdminAnnouncement(JsonObject data, String reqId) {
-        if (!adminAllowed(reqId)) {
-            return;
-        }
-        String title = optString(data, "title", "").trim();
-        String content = optString(data, "content", "").trim();
-        if (title.isEmpty()
-                || title.length() > config.announcementMaxTitle) {
-            send(Protocol.error(Protocol.ERR_ANNOUNCEMENT,
-                    "公告标题需为 1–" + config.announcementMaxTitle
-                            + " 个字符", reqId));
-            return;
-        }
-        if (content.isEmpty()
-                || content.length() > config.announcementMaxContent) {
-            send(Protocol.error(Protocol.ERR_ANNOUNCEMENT,
-                    "公告正文需为 1–" + config.announcementMaxContent
-                            + " 个字符", reqId));
-            return;
-        }
-        try {
-            model.Announcement announcement = server.publishAnnouncement(
-                    title, content, member.nickname);
-            JsonObject response = new JsonObject();
-            response.addProperty("success", true);
-            response.addProperty("message", "公告已发布");
-            response.addProperty("id", announcement.id);
-            send(Protocol.frame(
-                    Protocol.ADMIN_ANNOUNCEMENT_RES, reqId, response));
-        } catch (Exception e) {
-            server.getEvents().onError("发布公告失败", e);
-            send(Protocol.error(Protocol.ERR_ANNOUNCEMENT,
-                    "发布公告失败", reqId));
-        }
-    }
-
     private void handleAnnouncementAck(JsonObject data) {
         if (identityAccount == null) {
             return;
         }
-        long id = data.has("id") && data.get("id").isJsonPrimitive()
-                ? data.get("id").getAsLong() : 0L;
+        long id = longField(data, "id", 0L);
         if (id <= 0) {
             return;
         }
@@ -1464,16 +1274,9 @@ public class ClientHandler implements Runnable {
      * 客户端以 afterSeq 连续拉取，直到 hasMore=false。
      */
     private void handleSync(JsonObject data, String reqId) {
+        long afterSeq = Math.max(0L, longField(data, "afterSeq", 0L));
+        int limit = Math.max(1, Math.min(intField(data, "limit", config.syncPageSize), 500));
         try {
-            long afterSeq = data.has("afterSeq")
-                    && data.get("afterSeq").isJsonPrimitive()
-                    ? Math.max(0L, data.get("afterSeq").getAsLong())
-                    : 0L;
-            int limit = data.has("limit") && data.get("limit").isJsonPrimitive()
-                    ? data.get("limit").getAsInt()
-                    : config.syncPageSize;
-            limit = Math.max(1, Math.min(limit, 500));
-
             List<Message> messages = messageService.after(afterSeq, limit);
             JsonArray array = new JsonArray();
             long lastSeq = afterSeq;
@@ -1512,23 +1315,14 @@ public class ClientHandler implements Runnable {
     }
 
     private void handleHistory(JsonObject data, String reqId) {
+        int limit = Math.max(1, Math.min(intField(data, "limit", config.historyRecent),
+                config.historyMaxFetch));
+        boolean after = data.has("afterSeq");
+        long cursor = after ? longField(data, "afterSeq", 0L)
+                : longField(data, "beforeSeq", Long.MAX_VALUE);
         try {
-            int limit = data.has("limit") && data.get("limit").isJsonPrimitive()
-                    ? data.get("limit").getAsInt()
-                    : config.historyRecent;
-            limit = Math.max(1, Math.min(limit, config.historyMaxFetch));
-
-            List<Message> messages;
-            if (data.has("afterSeq") && data.get("afterSeq").isJsonPrimitive()) {
-                long afterSeq = data.get("afterSeq").getAsLong();
-                messages = messageService.after(afterSeq, limit);
-            } else {
-                long beforeSeq = data.has("beforeSeq")
-                        && data.get("beforeSeq").isJsonPrimitive()
-                        ? data.get("beforeSeq").getAsLong()
-                        : Long.MAX_VALUE;
-                messages = messageService.before(beforeSeq, limit);
-            }
+            List<Message> messages = after ? messageService.after(cursor, limit)
+                    : messageService.before(cursor, limit);
 
             JsonArray array = new JsonArray();
             for (Message message : messages) {
@@ -1571,9 +1365,7 @@ public class ClientHandler implements Runnable {
     }
 
     private void handlePing(JsonObject data, String reqId) {
-        long t = data.has("t") && data.get("t").isJsonPrimitive()
-                ? data.get("t").getAsLong()
-                : System.currentTimeMillis();
+        long t = longField(data, "t", System.currentTimeMillis());
         JsonObject pong = new JsonObject();
         pong.addProperty("t", t);
         send(Protocol.frame(Protocol.PONG, reqId, pong));
@@ -1632,7 +1424,7 @@ public class ClientHandler implements Runnable {
         try {
             while (!closed.get() || !sendQueue.isEmpty()) {
                 String line = sendQueue.poll(1, TimeUnit.SECONDS);
-                if (line == null) {
+                if (line == null || line.isEmpty()) {
                     continue;
                 }
                 BufferedWriter current = writer;
@@ -1688,16 +1480,12 @@ public class ClientHandler implements Runnable {
             sendQueue.clear();
         } else if (sender != null
                 && sender != Thread.currentThread()) {
-            long deadline = System.currentTimeMillis() + 200L;
-            while (!sendQueue.isEmpty()
-                    && System.currentTimeMillis() < deadline
-                    && !Thread.currentThread().isInterrupted()) {
-                try {
-                    Thread.sleep(10L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+            // 出队不代表已经 flush。唤醒空闲发送线程，限时等它写完最后一帧。
+            sendQueue.offer("");
+            try {
+                sender.join(200L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
         if (sender != null) {
@@ -1743,7 +1531,7 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private static String optString(JsonObject object, String key, String defaultValue) {
+    static String optString(JsonObject object, String key, String defaultValue) {
         if (object == null || !object.has(key) || object.get(key).isJsonNull()) {
             return defaultValue;
         }

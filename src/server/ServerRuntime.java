@@ -169,18 +169,8 @@ public final class ServerRuntime {
                     + "，数据库 " + config.dbPath);
         } catch (Exception e) {
             events.onError("服务启动失败", e);
-            if (attachmentService != null) {
-                attachmentService.shutdownMaintenance();
-                attachmentService = null;
-            }
-            if (chatServer != null) {
-                chatServer.stop();
-                chatServer = null;
-            }
-            if (database != null) {
-                database.close();
-                database = null;
-            }
+            // 启动失败也要释放日志、身份与 AI 管理服务，复用正常停机顺序。
+            stop();
             throw e;
         }
     }

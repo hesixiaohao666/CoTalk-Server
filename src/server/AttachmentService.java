@@ -4,6 +4,7 @@ import model.Attachment;
 import store.AttachmentStore;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -162,6 +163,17 @@ public class AttachmentService {
             payload = payload.substring(comma + 1);
         }
 
+        // MIME 解码允许换行。只累计有效的六位编码字符，避免先分配超大输出。
+        int symbols = 0;
+        for (int i = 0; i < payload.length(); i++) {
+            char ch = payload.charAt(i);
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                    || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/') {
+                if (++symbols > (MAX_ATTACHMENT_BYTES * 8 + 5) / 6) {
+                    throw new IllegalArgumentException("附件不能超过 1MB");
+                }
+            }
+        }
         byte[] bytes;
         try {
             bytes = Base64.getMimeDecoder().decode(payload);
@@ -270,7 +282,10 @@ public class AttachmentService {
             attachmentStore.markExpired(attachment.fileId, attachment.messageUuid);
             return new FileData(attachment, null, true);
         }
-        byte[] bytes = Files.readAllBytes(path);
+        byte[] bytes;
+        try (InputStream input = Files.newInputStream(path)) {
+            bytes = input.readNBytes(MAX_ATTACHMENT_BYTES + 1);
+        }
         if (bytes.length > MAX_ATTACHMENT_BYTES) {
             attachmentStore.markExpired(attachment.fileId, attachment.messageUuid);
             return new FileData(attachment, null, true);
