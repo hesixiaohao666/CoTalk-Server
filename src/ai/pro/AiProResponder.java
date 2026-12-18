@@ -161,6 +161,7 @@ public class AiProResponder extends DeepSeekAiResponder {
     public void onMessage(model.Member sender,
                           Message message,
                           List<Message> recentContext) {
+        if (!isActive()) return;
         if (emotionEngine != null) {
             emotionEngine.onMessage(sender, message,
                     isDirectMention(message.content));
@@ -308,6 +309,7 @@ public class AiProResponder extends DeepSeekAiResponder {
      */
     @Override
     protected void handleMandatoryFailure(String detail) {
+        if (!isActive()) return;
         sink.reportError(detail + "，发送兜底回复");
         try {
             sink.appendAiMessage(mandatoryFallbackText());
@@ -317,7 +319,15 @@ public class AiProResponder extends DeepSeekAiResponder {
     }
 
     @Override
+    public void beginShutdown() {
+        super.beginShutdown();
+        if (pipeline != null) pipeline.beginShutdown();
+        if (emojiService != null) emojiService.beginShutdown();
+    }
+
+    @Override
     public void shutdown() {
+        beginShutdown();
         if (pipeline != null) {
             pipeline.shutdown();
         }

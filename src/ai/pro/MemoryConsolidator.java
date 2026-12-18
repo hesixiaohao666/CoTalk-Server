@@ -165,8 +165,10 @@ public class MemoryConsolidator {
         for (Memory extra : extras) {
             Memory similar = mostSimilar(kept, extra);
             if (similar != null) {
-                merge(similar, extra, now);
-                archive(extra, similar.memoryId, now);
+                if (!store.compressMerge(similar, extra, now,
+                        () -> merge(similar, extra, now))) {
+                    continue;
+                }
                 shallow.remove(extra);
                 result.merged++;
                 result.archived++;
@@ -276,8 +278,7 @@ public class MemoryConsolidator {
                 "system", "cache-cleanup", now);
     }
 
-    private void merge(Memory primary, Memory candidate, long now)
-            throws Exception {
+    private void merge(Memory primary, Memory candidate, long now) {
         primary.accessCount = Math.min(
                 config.getInt("ai.pro.memory.maxAccessCount"),
                 primary.accessCount + candidate.accessCount + 1);
@@ -295,10 +296,6 @@ public class MemoryConsolidator {
         primary.lastAccessAt = Math.max(primary.lastAccessAt, now);
         primary.confidence = Math.max(primary.confidence, candidate.confidence);
         primary.importance = MemoryScoring.importance(primary, config, now);
-        store.updateMerge(primary);
-        store.insertAudit(primary.memoryId, "merge",
-                primary.layer, primary.layer, null, null,
-                "system", "compress", now);
     }
 
     private Memory mostSimilar(List<Memory> kept, Memory extra) {

@@ -48,6 +48,7 @@ public class AiEmojiService {
                 return thread;
             });
     private final Set<String> tagInFlight = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
     private volatile Set<String> allowedCandidateIds = Collections.emptySet();
 
     public AiEmojiService(AiEmojiStore store,
@@ -237,8 +238,8 @@ public class AiEmojiService {
     /**
      * 异步生成视觉标签。force=true 用于管理员手动重试。
      */
-    public void scheduleTag(AiEmoji emoji, boolean force) {
-        if (emoji == null) {
+    public synchronized void scheduleTag(AiEmoji emoji, boolean force) {
+        if (closed || emoji == null) {
             return;
         }
         long now = System.currentTimeMillis();
@@ -268,7 +269,7 @@ public class AiEmojiService {
             if (!tagInFlight.add(emoji.emojiId)) {
                 return;
             }
-            store.updateAiTags(emoji.emojiId, "[]", "pending", now);
+            store.updateTagStatus(emoji.emojiId, "pending", now);
             emoji.tagStatus = "pending";
             emoji.tagUpdatedAt = now;
             try {
@@ -296,9 +297,22 @@ public class AiEmojiService {
                 config.getInt("ai.pro.emoji.libraryMax"));
     }
 
-    public void shutdown() {
-        tagWorker.shutdownNow();
+    synchronized void beginShutdown() {
+        if (closed) return;
+        closed = true;
+        for (String id : tagInFlight) {
+            try {
+                store.updateTagStatus(id, "failed", System.currentTimeMillis());
+            } catch (Exception e) {
+                sink.reportError("停止表情标签任务时无法更新状态");
+            }
+        }
         tagInFlight.clear();
+    }
+
+    public void shutdown() {
+        beginShutdown();
+        tagWorker.shutdownNow();
         try {
             tagWorker.awaitTermination(5, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
@@ -306,12 +320,23 @@ public class AiEmojiService {
         }
     }
 
+    private synchronized void completeTag(String id, List<String> tags) throws Exception {
+        if (closed || !tagInFlight.contains(id)) return;
+        long now = System.currentTimeMillis();
+        if (tags.isEmpty()) {
+            store.updateTagStatus(id, "failed", now);
+        } else {
+            store.updateAiTags(id, toJson(tags), "done", now);
+        }
+        tagInFlight.remove(id);
+    }
+
     private void generateTags(AiEmoji emoji) {
         try {
+            if (closed) return;
             byte[] bytes = store.readBytes(emoji);
             if (bytes == null || bytes.length == 0) {
-                store.updateAiTags(emoji.emojiId, "[]", "failed",
-                        System.currentTimeMillis());
+                completeTag(emoji.emojiId, Collections.emptyList());
                 return;
             }
             List<AiMessage> request = new ArrayList<>();
@@ -326,26 +351,21 @@ public class AiEmojiService {
                             + " 个简短中文检索标签，例如"
                             + "[\"开心\",\"点赞\"]；只描述画面和情绪。",
                     images));
+            if (closed) return;
             DeepSeekResult result = client.chatCompletionResult(
                     request, 200, false);
+            if (closed) return;
             List<String> tags = parseTags(result == null
                     ? "" : result.content);
-            long now = System.currentTimeMillis();
-            if (tags.isEmpty()) {
-                store.updateAiTags(emoji.emojiId, "[]", "failed", now);
-                return;
-            }
-            store.updateAiTags(emoji.emojiId, toJson(tags), "done", now);
+            completeTag(emoji.emojiId, tags);
         } catch (Exception e) {
+            if (closed) return;
             try {
-                store.updateAiTags(emoji.emojiId, "[]", "failed",
-                        System.currentTimeMillis());
+                completeTag(emoji.emojiId, Collections.emptyList());
             } catch (Exception ignored) {
-                // 标签失败不影响表情本身
+                tagInFlight.remove(emoji.emojiId);
             }
             sink.reportError("AI 表情标签生成失败：" + e.getMessage());
-        } finally {
-            tagInFlight.remove(emoji.emojiId);
         }
     }
 

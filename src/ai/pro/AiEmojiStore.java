@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -241,6 +242,21 @@ public class AiEmojiStore {
                 statement.setString(1, tags == null ? "[]" : tags);
                 statement.setLong(2, System.currentTimeMillis());
                 statement.setString(3, emojiId);
+                statement.executeUpdate();
+            }
+        }
+    }
+
+    /** 排队、取消任务只改变状态，保留上一次成功生成的标签。 */
+    void updateTagStatus(String emojiId, String status, long now) throws SQLException {
+        synchronized (database) {
+            try (PreparedStatement statement = database.connection().prepareStatement(
+                    "UPDATE ai_emoji SET tag_status=?, tag_updated_at=?, updated_at=? "
+                            + "WHERE emoji_id=?")) {
+                statement.setString(1, status);
+                statement.setLong(2, now);
+                statement.setLong(3, now);
+                statement.setString(4, emojiId);
                 statement.executeUpdate();
             }
         }

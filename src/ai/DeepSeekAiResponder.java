@@ -111,7 +111,7 @@ public class DeepSeekAiResponder implements AiResponder {
 
     @Override
     public boolean isActive() {
-        return true;
+        return !closed;
     }
 
     protected boolean isDirectMention(String content) {
@@ -242,7 +242,7 @@ public class DeepSeekAiResponder implements AiResponder {
     }
 
     @Override
-    public void shutdown() {
+    public void beginShutdown() {
         synchronized (lock) {
             closed = true;
             if (pendingTask != null) {
@@ -252,6 +252,11 @@ public class DeepSeekAiResponder implements AiResponder {
             pendingTriggers.clear();
             pendingContext = Collections.emptyList();
         }
+    }
+
+    @Override
+    public void shutdown() {
+        beginShutdown();
         scheduler.shutdownNow();
         worker.shutdownNow();
         try {
@@ -296,8 +301,12 @@ public class DeepSeekAiResponder implements AiResponder {
         final List<Message> batchContext = context;
         final boolean batchMandatory = mandatory;
         final Set<String> batchIds = triggerMsgIds;
-        worker.execute(() -> respond(
-                batchMessages, batchContext, batchMandatory, batchIds));
+        synchronized (lock) {
+            if (!closed) {
+                worker.execute(() -> respond(
+                        batchMessages, batchContext, batchMandatory, batchIds));
+            }
+        }
     }
 
     private void respond(List<String> mergedMessages,
@@ -312,14 +321,17 @@ public class DeepSeekAiResponder implements AiResponder {
                          Set<String> triggerMsgIds) {
         lastTriggerPreview = triggerTopic(mergedMessages);
         try {
+            if (closed) return;
             List<AiMessage> request = buildRequestMessages(
                     mergedMessages, context, mandatory, triggerMsgIds);
+            if (closed) return;
             List<AiMessage> activeRequest = request;
             boolean jsonModeRequested = client.isJsonModeActive();
             DeepSeekResult result;
             try {
                 result = client.chatCompletionResult(activeRequest);
             } catch (Exception firstError) {
+                if (closed) return;
                 if (!containsImages(activeRequest)) {
                     throw firstError;
                 }
@@ -328,6 +340,7 @@ public class DeepSeekAiResponder implements AiResponder {
                 activeRequest = withoutImages(activeRequest);
                 result = client.chatCompletionResult(activeRequest);
             }
+            if (closed) return;
             if (result == null) {
                 result = DeepSeekResult.from("");
             }
@@ -350,6 +363,7 @@ public class DeepSeekAiResponder implements AiResponder {
                                 client.chatCompletionWithoutJsonFormat(
                                         activeRequest, config.aiMaxTokens,
                                         false);
+                        if (closed) return;
                         DeepSeekResult fallback =
                                 DeepSeekResult.from(structured);
                         if (!fallback.isEmptyContent()) {
@@ -358,6 +372,7 @@ public class DeepSeekAiResponder implements AiResponder {
                             logEmpty("无JSON模式", fallback);
                         }
                     } catch (Exception e) {
+                        if (closed) return;
                         sink.reportError("AI 无 JSON 模式重试失败："
                                 + e.getMessage());
                     }
@@ -387,6 +402,7 @@ public class DeepSeekAiResponder implements AiResponder {
                 }
                 DeepSeekResult repaired = retryCall(
                         buildRetryMessages(activeRequest), result);
+                if (closed) return;
                 if (repaired.isEmptyContent()) {
                     logEmpty("修复", repaired);
                     if (mandatory) {
@@ -415,11 +431,13 @@ public class DeepSeekAiResponder implements AiResponder {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IllegalArgumentException e) {
+            if (closed) return;
             sink.reportError("AI 输出格式无效：" + e.getMessage());
             if (mandatory) {
                 handleMandatoryFailure("AI 修复后仍无法解析动作");
             }
         } catch (Exception e) {
+            if (closed) return;
             sink.reportError("AI 调用失败：" + e.getMessage());
             if (mandatory) {
                 handleCallFailure("AI 调用异常");
@@ -460,6 +478,7 @@ public class DeepSeekAiResponder implements AiResponder {
         boolean sent = false;
         try {
             DeepSeekResult result = client.chatCompletionRecovery(request);
+            if (closed) return false;
             if (result == null || result.isEmptyContent()) {
                 logEmpty("普通回复恢复", result == null
                         ? DeepSeekResult.from("") : result);
@@ -476,7 +495,7 @@ public class DeepSeekAiResponder implements AiResponder {
             }
             return true;
         } catch (Exception e) {
-            if (!sent) {
+            if (!sent && !closed) {
                 sink.reportError("AI 空响应普通回复恢复失败：" + e.getMessage());
             }
             return sent;
@@ -583,6 +602,7 @@ public class DeepSeekAiResponder implements AiResponder {
     }
 
     protected void handleMandatoryFailure(String detail) {
+        if (closed) return;
         if (silentOnFailure()) {
             sink.reportError(detail + "，AI 静默不发送");
             return;
@@ -591,6 +611,7 @@ public class DeepSeekAiResponder implements AiResponder {
     }
 
     protected void handleCallFailure(String detail) {
+        if (closed) return;
         if (silentOnFailure()) {
             sink.reportError(detail + "，AI 静默不发送");
             return;
@@ -754,7 +775,7 @@ public class DeepSeekAiResponder implements AiResponder {
     }
 
     private void sendAction(AiReplyAction action) throws Exception {
-        if (action == null) {
+        if (closed || action == null) {
             return;
         }
         if (action.isEmoji()) {
@@ -798,6 +819,7 @@ public class DeepSeekAiResponder implements AiResponder {
             sink.reportError("AI 前置处理回退：" + e.getMessage());
             preprocess = AiPreprocessResult.empty();
         }
+        if (closed) return Collections.emptyList();
         if (!preprocess.searchNotice.trim().isEmpty()) {
             try {
                 sink.appendAiMessage(preprocess.searchNotice);

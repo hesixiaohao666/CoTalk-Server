@@ -106,6 +106,7 @@ public class MemoryPipeline {
 
     public void start() {
         try {
+            store.archiveRecalledSources();
             long maxSeq = messageService.lastSeq();
             String lastSeq = store.getMeta("last_processed_seq", null);
             if (lastSeq == null) {
@@ -152,7 +153,7 @@ public class MemoryPipeline {
         long delay = Math.max(1000L,
                 lastRoundAt + interval - System.currentTimeMillis());
         synchronized (this) {
-            if (timer == null || timer.isDone()) {
+            if (!closed && (timer == null || timer.isDone())) {
                 timer = scheduler.schedule(
                         () -> trigger("interval"), delay,
                         TimeUnit.MILLISECONDS);
@@ -160,7 +161,7 @@ public class MemoryPipeline {
         }
     }
 
-    private void trigger(String type) {
+    private synchronized void trigger(String type) {
         if (closed) {
             return;
         }
@@ -197,6 +198,7 @@ public class MemoryPipeline {
     }
 
     private void runRound(String type) {
+        if (closed) return;
         long startedAt = System.currentTimeMillis();
         long fromSeq = 0;
         long toSeq = 0;
@@ -249,14 +251,17 @@ public class MemoryPipeline {
             int extractMaxTokens = config.getInt(
                     "ai.pro.extract.maxTokens");
             boolean jsonModeRequested = client.isJsonModeActive();
+            if (closed) return;
             String raw = client.chatCompletion(
                     request, extractMaxTokens, false);
+            if (closed) return;
             if (jsonModeRequested
                     && (raw == null || raw.strip().isEmpty())) {
                 sink.reportError("AI 记忆抽取首次空响应，"
                         + "改用无 JSON 模式重试");
                 raw = client.chatCompletionWithoutJsonFormat(
                         request, extractMaxTokens, false);
+                if (closed) return;
             }
             if (!extractor.isStructuredResponse(raw)) {
                 throw new IllegalStateException(
@@ -283,6 +288,7 @@ public class MemoryPipeline {
             List<java.util.regex.Pattern> custom =
                     MemoryFilter.customPatterns(config);
             for (MemoryExtractor.Extracted candidate : candidates) {
+                if (closed) return;
                 String filtered = MemoryFilter.filter(
                         candidate.content, config,
                         config.getInt("ai.pro.extract.minChars"));
@@ -314,12 +320,12 @@ public class MemoryPipeline {
                 }
                 List<Long> sourceSeqs = sourceSeqs(
                         candidate.sourceSeqs, seqToId.keySet(), lastHumanSeq);
-                long sourceNow = System.currentTimeMillis();
                 if (duplicate != null) {
-                    merge(duplicate, memory, active, mergeThreshold);
-                    linkSources(duplicate.memoryId, sourceSeqs,
-                            seqToId, sourceNow);
-                    merged++;
+                    Memory target = duplicate;
+                    if (store.saveCandidate(target, sourceSeqs, seqToId,
+                            () -> merge(target, memory))) {
+                        merged++;
+                    }
                 } else {
                     memory.importance = MemoryScoring.importance(
                             memory, config, System.currentTimeMillis());
@@ -331,18 +337,14 @@ public class MemoryPipeline {
                         memory.expiresAt = System.currentTimeMillis()
                                 + ttlDays * 86_400_000L;
                     }
-                    store.insert(memory);
-                    store.insertAudit(memory.memoryId, "create",
-                            null, memory.layer, null, null,
-                            "system", "round-extract",
-                            System.currentTimeMillis());
-                    linkSources(memory.memoryId, sourceSeqs,
-                            seqToId, sourceNow);
-                    active.add(memory);
-                    inserted++;
+                    if (store.saveCandidate(memory, sourceSeqs, seqToId, null)) {
+                        active.add(memory);
+                        inserted++;
+                    }
                 }
             }
 
+            if (closed) return;
             finishRound(startedAt, type, fromSeq, toSeq,
                     windowMessages.size(), extractedCount, inserted,
                     merged, "ok", "");
@@ -355,6 +357,7 @@ public class MemoryPipeline {
             }
             indexManager.rebuildQuietly();
         } catch (Exception e) {
+            if (closed) return;
             sink.reportError("AI 记忆轮次失败：" + e.getMessage());
             try {
                 store.insertRound(startedAt, System.currentTimeMillis(),
@@ -385,19 +388,6 @@ public class MemoryPipeline {
             result.add(fallbackSeq);
         }
         return result;
-    }
-
-    private void linkSources(String memoryId,
-                             List<Long> sourceSeqs,
-                             Map<Long, String> seqToId,
-                             long now) throws Exception {
-        if (memoryId == null || sourceSeqs == null) {
-            return;
-        }
-        for (Long seq : sourceSeqs) {
-            store.linkSource(memoryId, seq,
-                    seqToId.get(seq), now);
-        }
     }
 
     private void finishRound(long startedAt,
@@ -510,10 +500,7 @@ public class MemoryPipeline {
         return result;
     }
 
-    private void merge(Memory primary,
-                       Memory candidate,
-                       List<Memory> active,
-                       double threshold) {
+    private void merge(Memory primary, Memory candidate) {
         long now = System.currentTimeMillis();
         primary.accessCount = Math.min(
                 config.getInt("ai.pro.memory.maxAccessCount"),
@@ -542,14 +529,6 @@ public class MemoryPipeline {
         primary.confidence = Math.max(primary.confidence, candidate.confidence);
         primary.redundancy = 1.0;
         primary.importance = MemoryScoring.importance(primary, config, now);
-        try {
-            store.updateMerge(primary);
-            store.insertAudit(primary.memoryId, "merge",
-                    primary.layer, primary.layer, null, null,
-                    "system", "similarity-merge", now);
-        } catch (Exception e) {
-            sink.reportError("AI 合并记忆失败：" + e.getMessage());
-        }
     }
 
     private Memory exactDuplicate(List<Memory> active, String hash) {
@@ -628,14 +607,16 @@ public class MemoryPipeline {
         }
     }
 
-    public void shutdown() {
+    synchronized void beginShutdown() {
         closed = true;
-        synchronized (this) {
-            if (timer != null) {
-                timer.cancel(false);
-                timer = null;
-            }
+        if (timer != null) {
+            timer.cancel(false);
+            timer = null;
         }
+    }
+
+    public void shutdown() {
+        beginShutdown();
         scheduler.shutdownNow();
         worker.shutdownNow();
         try {

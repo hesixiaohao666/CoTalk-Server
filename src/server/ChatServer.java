@@ -570,6 +570,9 @@ public class ChatServer implements AiReplySink {
             return;
         }
         running = false;
+        if (aiResponder != null) {
+            aiResponder.beginShutdown();
+        }
         try {
             if (serverSocket != null) {
                 serverSocket.close();

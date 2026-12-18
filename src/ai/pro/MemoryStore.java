@@ -10,6 +10,7 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * ai_memory / ai_memory_audit / ai_pro_meta / ai_round 的基础读写。
@@ -240,66 +241,174 @@ public class MemoryStore {
         }
     }
 
-    /**
-     * 消息被撤回：归档所有以该消息为来源的 active 记忆。
-     */
-    public int archiveBySource(String messageId, long messageSeq)
-            throws SQLException {
+    private static final String RECALLED_SOURCE =
+            "EXISTS (SELECT 1 FROM message r WHERE r.recalled=1 "
+                    + "AND (r.msg_uuid=s.message_id OR r.seq=s.message_seq))";
+
+    @FunctionalInterface
+    private interface Write {
+        int run(Connection connection) throws SQLException;
+    }
+
+    private int transaction(Write write) throws SQLException {
         synchronized (database) {
             Connection connection = database.connection();
-            List<String> ids = new ArrayList<>();
-            List<String> layers = new ArrayList<>();
-            try (PreparedStatement query = connection.prepareStatement(
-                    "SELECT DISTINCT m.memory_id, m.layer "
-                            + "FROM ai_memory_source s "
-                            + "JOIN ai_memory m ON m.memory_id = s.memory_id "
-                            + "WHERE m.status = 'active' AND ("
-                            + "s.message_id = ? OR s.message_seq = ?)")) {
-                query.setString(1, messageId == null ? "" : messageId);
-                query.setLong(2, messageSeq);
-                try (ResultSet result = query.executeQuery()) {
-                    while (result.next()) {
-                        ids.add(result.getString(1));
-                        layers.add(result.getString(2));
+            if (!connection.getAutoCommit()) {
+                throw new SQLException("记忆写入不能嵌套事务");
+            }
+            connection.setAutoCommit(false);
+            try {
+                int result = write.run(connection);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                connection.rollback();
+                throw e;
+            } finally {
+                connection.setAutoCommit(true);
+            }
+        }
+    }
+
+    /** 仅在本地短事务内复核来源、写入候选及审计并建立关联。 */
+    boolean saveCandidate(Memory memory, List<Long> sources, Map<Long, String> ids,
+                          Runnable prepareMerge) throws SQLException {
+        return transaction(connection -> {
+            try (PreparedStatement check = connection.prepareStatement(
+                    "SELECT recalled FROM message WHERE seq=? AND msg_uuid=?")) {
+                for (long seq : sources) {
+                    check.setLong(1, seq);
+                    check.setString(2, ids.get(seq));
+                    try (ResultSet row = check.executeQuery()) {
+                        if (!row.next() || row.getInt(1) != 0) return 0;
                     }
                 }
             }
-            if (ids.isEmpty()) {
-                return 0;
-            }
             long now = System.currentTimeMillis();
-            try (PreparedStatement update = connection.prepareStatement(
-                    "UPDATE ai_memory SET status = 'archived', "
-                            + "audit_note = ?, updated_at = ? "
-                            + "WHERE memory_id = ? AND status = 'active'")) {
-                for (String id : ids) {
-                    update.setString(1, "source message recalled");
-                    update.setLong(2, now);
-                    update.setString(3, id);
-                    update.executeUpdate();
-                }
+            if (prepareMerge != null) {
+                // 模型等待期间，索引中的合并目标也可能已被归档。
+                if (!canMerge(connection, memory.memoryId)) return 0;
+                prepareMerge.run();
+                updateMerge(memory);
+                insertAudit(memory.memoryId, "merge", memory.layer, memory.layer,
+                        null, null, "system", "similarity-merge", now);
+            } else {
+                insert(memory);
+                insertAudit(memory.memoryId, "create", null, memory.layer,
+                        null, null, "system", "round-extract", now);
             }
-            try (PreparedStatement audit = connection.prepareStatement(
-                    "INSERT INTO ai_memory_audit("
-                            + "memory_id, action, layer_before, layer_after, "
-                            + "before_json, after_json, operator, note, created_at"
-                            + ") VALUES(?,?,?,?,?,?,?,?,?)")) {
-                for (int i = 0; i < ids.size(); i++) {
-                    audit.setString(1, ids.get(i));
-                    audit.setString(2, "recall_archive");
-                    audit.setString(3, layers.get(i));
-                    audit.setString(4, MemoryLayer.fromDb(layers.get(i)).dbValue);
-                    audit.setString(5, null);
-                    audit.setString(6, null);
-                    audit.setString(7, "message-recall");
-                    audit.setString(8, "source message recalled");
-                    audit.setLong(9, now);
-                    audit.addBatch();
-                }
-                audit.executeBatch();
+            for (long seq : sources) {
+                linkSource(memory.memoryId, seq, ids.get(seq), now);
             }
-            return ids.size();
+            return 1;
+        }) == 1;
+    }
+
+    private boolean canMerge(Connection connection, String memoryId) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT 1 FROM ai_memory m WHERE m.memory_id=? AND m.status='active' "
+                        + "AND NOT EXISTS (SELECT 1 FROM ai_memory_source s "
+                        + "WHERE s.memory_id=m.memory_id AND " + RECALLED_SOURCE + ")")) {
+            query.setString(1, memoryId);
+            try (ResultSet result = query.executeQuery()) {
+                return result.next();
+            }
         }
+    }
+
+    /** 压缩时保留原关联，并把已有来源复制到保留项。 */
+    boolean compressMerge(Memory primary, Memory extra, long now,
+                          Runnable prepareMerge) throws SQLException {
+        return transaction(connection -> {
+            if (!canMerge(connection, primary.memoryId)
+                    || !canMerge(connection, extra.memoryId)) return 0;
+            prepareMerge.run();
+            updateMerge(primary);
+            try (PreparedStatement copy = connection.prepareStatement(
+                    "INSERT OR IGNORE INTO ai_memory_source(memory_id,message_seq,message_id,created_at) "
+                            + "SELECT ?,message_seq,message_id,created_at FROM ai_memory_source "
+                            + "WHERE memory_id=?")) {
+                copy.setString(1, primary.memoryId);
+                copy.setString(2, extra.memoryId);
+                copy.executeUpdate();
+            }
+            insertAudit(primary.memoryId, "merge", primary.layer, primary.layer,
+                    null, null, "system", "compress", now);
+            updateStatus(extra.memoryId, "archived", primary.memoryId, now);
+            insertAudit(extra.memoryId, "archive", extra.layer, extra.layer,
+                    null, null, "system", "compress-merge", now);
+            return 1;
+        }) == 1;
+    }
+
+    /** 启动时只处理有明确撤回记录的来源，不将缺失消息视为撤回。 */
+    int archiveRecalledSources() throws SQLException {
+        return transaction(connection -> archive(connection, null, 0L, true));
+    }
+
+    public int archiveBySource(String messageId, long messageSeq)
+            throws SQLException {
+        return transaction(connection -> archive(connection, messageId, messageSeq, false));
+    }
+
+    private int archive(Connection connection, String messageId, long messageSeq,
+                        boolean startup) throws SQLException {
+        String condition = startup
+                ? RECALLED_SOURCE
+                : "(s.message_id = ? OR s.message_seq = ?)";
+        List<String> ids = new ArrayList<>();
+        List<String> layers = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT DISTINCT m.memory_id, m.layer "
+                        + "FROM ai_memory_source s "
+                        + "JOIN ai_memory m ON m.memory_id = s.memory_id "
+                        + "WHERE m.status = 'active' AND " + condition)) {
+            if (!startup) {
+                query.setString(1, messageId == null ? "" : messageId);
+                query.setLong(2, messageSeq);
+            }
+            try (ResultSet result = query.executeQuery()) {
+                while (result.next()) {
+                    ids.add(result.getString(1));
+                    layers.add(result.getString(2));
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        long now = System.currentTimeMillis();
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE ai_memory SET status = 'archived', "
+                        + "audit_note = ?, updated_at = ? "
+                        + "WHERE memory_id = ? AND status = 'active'")) {
+            for (String id : ids) {
+                update.setString(1, "source message recalled");
+                update.setLong(2, now);
+                update.setString(3, id);
+                update.executeUpdate();
+            }
+        }
+        try (PreparedStatement audit = connection.prepareStatement(
+                "INSERT INTO ai_memory_audit("
+                        + "memory_id, action, layer_before, layer_after, "
+                        + "before_json, after_json, operator, note, created_at"
+                        + ") VALUES(?,?,?,?,?,?,?,?,?)")) {
+            for (int i = 0; i < ids.size(); i++) {
+                audit.setString(1, ids.get(i));
+                audit.setString(2, "recall_archive");
+                audit.setString(3, layers.get(i));
+                audit.setString(4, MemoryLayer.fromDb(layers.get(i)).dbValue);
+                audit.setString(5, null);
+                audit.setString(6, null);
+                audit.setString(7, "message-recall");
+                audit.setString(8, "source message recalled");
+                audit.setLong(9, now);
+                audit.addBatch();
+            }
+            audit.executeBatch();
+        }
+        return ids.size();
     }
 
     /**

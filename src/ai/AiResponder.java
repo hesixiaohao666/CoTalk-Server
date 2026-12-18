@@ -46,5 +46,9 @@ public interface AiResponder {
     default void onMessageRecalled(String msgUuid, long seq) {
     }
 
+    /** 停止接收任务和采纳迟到结果，不在此等待线程退出。 */
+    default void beginShutdown() {
+    }
+
     void shutdown();
 }
