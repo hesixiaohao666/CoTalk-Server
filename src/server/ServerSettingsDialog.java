@@ -448,7 +448,11 @@ public class ServerSettingsDialog extends JDialog {
                         + "数据存储：SQLite\n"
                         + "网络通信：TCP Socket (NDJSON)"), null);
         addRow(panel, row++, "更新日志", readOnlyArea(
-                "版本：0.4.4(beta)\n"
+                "版本：" + ServerVersion.VERSION_NAME + "\n"
+                        + "更新时间：2026-12-18\n"
+                        + "- 继续支持 v0.4.x 客户端，群成员可分批更新。\n"
+                        + "- 升级时可沿用现有服务端配置。\n\n"
+                        + "版本：0.4.4(beta)\n"
                         + "更新时间：2026-12-10\n"
                         + "- 底层并发重构：AI 前置处理（记忆/搜索/识图）改为异步并行，降低回复延迟\n"
                         + "- 网络架构优化：剥离网络线程耗时操作，引入独立异步发送队列，消除慢客户端卡死服务器的隐患\n"

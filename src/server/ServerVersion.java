@@ -5,8 +5,8 @@ package server;
  */
 public final class ServerVersion {
 
-    public static final int VERSION_CODE = 4020;
-    public static final String VERSION_NAME = "0.4.4(beta)";
+    public static final int VERSION_CODE = 4030;
+    public static final String VERSION_NAME = "0.4.5(beta)";
 
     private ServerVersion() {
     }
